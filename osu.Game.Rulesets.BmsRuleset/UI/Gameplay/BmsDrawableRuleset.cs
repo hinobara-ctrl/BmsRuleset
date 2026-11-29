@@ -98,6 +98,8 @@ public partial class BmsDrawableRuleset : DrawableRuleset<BmsHitObject>
 
         var previewRestoreTime = isDisposing ? gameplayClockContainer?.CurrentTime : null;
 
+        if (isDisposing)
+            ((BmsInputManager)KeyBindingInputManager).StopControllers();
         base.Dispose(isDisposing);
 
         if (!isDisposing)
@@ -119,6 +121,8 @@ public partial class BmsDrawableRuleset : DrawableRuleset<BmsHitObject>
 
     public override void SetReplayScore(Score? replayScore)
     {
+        if (replayScore != null)
+            ((BmsInputManager)KeyBindingInputManager).StopControllers();
         base.SetReplayScore(replayScore);
         configureReplayClock();
 
@@ -184,6 +188,8 @@ public partial class BmsDrawableRuleset : DrawableRuleset<BmsHitObject>
     {
         base.Update();
 
+        ((BmsInputManager)KeyBindingInputManager).MaintainControllers(host.Window, Config as BmsRulesetConfigManager,
+            host.IsActive.Value && !IsPaused.Value && gameplayClockContainer?.IsPaused.Value != true && ReplayScore == null);
         audioController.Update();
         samplePlayback.BeginGameplayFrame();
         ((BmsPlayfield)Playfield).BeginGameplayFrame();
@@ -229,7 +235,9 @@ public partial class BmsDrawableRuleset : DrawableRuleset<BmsHitObject>
         updateJudgementAlgorithm();
 
         Overlays.Add(StageHudController);
-        ((BmsInputManager)KeyBindingInputManager).ConfigureInputMods(Mods);
+        var input = (BmsInputManager)KeyBindingInputManager;
+        input.ControllerPlayfield = (BmsPlayfield)Playfield;
+        input.ConfigureInputMods(Mods);
 
         // Sample playback follows the gameplay clock to load PCM samples before their first use.
         FrameStableComponents.Add(samplePlayback);

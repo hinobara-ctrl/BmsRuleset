@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using osu.Framework.Input;
 using osu.Game.Replays;
 using osu.Game.Rulesets.BmsRuleset.Gameplay.Configuration;
 using osu.Game.Rulesets.BmsRuleset.IO.Input;
@@ -16,6 +17,14 @@ public partial class BmsReplayRecorder(
 {
     private readonly Replay replay = score.Replay;
     private BmsReplayFrame? terminal;
+    private BmsInputManager? inputManager;
+    private double inputTime => inputManager?.ControllerActionTime ?? Time.Current;
+
+    protected override void LoadComplete()
+    {
+        base.LoadComplete();
+        inputManager = GetContainingInputManager() as BmsInputManager;
+    }
 
     public override void RecordFrame(bool important)
     {
@@ -24,11 +33,11 @@ public partial class BmsReplayRecorder(
 
         if (important || replay.Frames.Count == 0)
             base.RecordFrame(important);
-        if (replay.Frames.LastOrDefault() is BmsReplayFrame last && last.Time != Time.Current)
+        if (replay.Frames.LastOrDefault() is BmsReplayFrame last && last.Time < inputTime)
         {
             // One mutable endpoint preserves early termination without accumulating idle samples.
             terminal ??= new BmsReplayFrame();
-            terminal.Time = Time.Current;
+            terminal.Time = inputTime;
             terminal.Actions.Clear();
             terminal.Actions.AddRange(last.Actions);
             replay.Frames.Add(terminal);
@@ -40,7 +49,7 @@ public partial class BmsReplayRecorder(
         if (previousFrame is BmsReplayFrame previous && previous.Actions.Count == actions.Count && previous.Actions.All(actions.Contains))
             return null;
 
-        return new BmsReplayFrame(Time.Current, actions.ToArray())
+        return new BmsReplayFrame(inputTime, actions.ToArray())
         {
             Algorithm = previousFrame == null ? algorithm : BmsJudgementAlgorithm.Combo,
         };

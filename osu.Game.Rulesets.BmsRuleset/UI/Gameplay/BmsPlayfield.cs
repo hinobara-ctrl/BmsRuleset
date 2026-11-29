@@ -5,6 +5,7 @@ using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Primitives;
+using osu.Framework.Input;
 using osu.Framework.Input.Bindings;
 using osu.Framework.Input.Events;
 using osu.Framework.Platform;
@@ -224,6 +225,10 @@ public sealed partial class BmsPlayfield : Playfield, IKeyBindingHandler<BmsActi
 
     #region Input
 
+    private BmsInputManager? inputManager;
+    internal double LastJudgementFrame { get; private set; } = double.NegativeInfinity;
+    private double inputTime => inputManager?.ControllerActionTime ?? Time.Current;
+
     public bool OnPressed(KeyBindingPressEvent<BmsAction> e)
     {
         if (restoringReplayInput) return true;
@@ -243,7 +248,7 @@ public sealed partial class BmsPlayfield : Playfield, IKeyBindingHandler<BmsActi
         if (column == null || column.Value >= TotalColumns)
             return false;
 
-        judgementEngine.QueueInput(Time.Current, column.Value, true, BmsKeyBindingConfiguration.IsReverseScratch(e.Action));
+        judgementEngine.QueueInput(inputTime, column.Value, true, BmsKeyBindingConfiguration.IsReverseScratch(e.Action));
         return true;
     }
 
@@ -262,7 +267,7 @@ public sealed partial class BmsPlayfield : Playfield, IKeyBindingHandler<BmsActi
         if (column == null || column.Value >= TotalColumns)
             return;
 
-        judgementEngine.QueueInput(Time.Current, column.Value, false, BmsKeyBindingConfiguration.IsReverseScratch(e.Action));
+        judgementEngine.QueueInput(inputTime, column.Value, false, BmsKeyBindingConfiguration.IsReverseScratch(e.Action));
     }
 
     private void processJudgementFrame()
@@ -277,6 +282,7 @@ public sealed partial class BmsPlayfield : Playfield, IKeyBindingHandler<BmsActi
 
         judgementEngine.ProcessFrame(new BmsFrameContext(Time.Current, (Clock as IGameplayClock)?.GetTrueGameplayRate() ?? Clock.Rate,
             (Clock as IGameplayClock)?.IsRewinding == true), Time.Elapsed, JudgementAlgorithm);
+        LastJudgementFrame = Time.Current;
     }
 
     internal void CompleteAtEnd(double time)
@@ -412,6 +418,7 @@ public sealed partial class BmsPlayfield : Playfield, IKeyBindingHandler<BmsActi
     {
         base.LoadComplete();
 
+        inputManager = GetContainingInputManager() as BmsInputManager;
         populateMeasureLines();
 
         // Subscribe to per-column NewResult events so BmsPlayfield aggregates all results.

@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using NUnit.Framework;
 using osu.Framework.Input.Bindings;
 using osu.Framework.Testing;
@@ -38,6 +39,8 @@ public partial class BmsControllerBindingsTest
     [TestCase(BmsLayoutVariant.Bme7KDouble, BmsAction.P2ScratchReverse)]
     [TestCase(BmsLayoutVariant.Pms9K, BmsAction.PmsKey9)]
     [TestCase(BmsLayoutVariant.Pms9KDouble, BmsAction.P2PmsKey9)]
+    [TestCase(BmsLayoutVariant.Bme7K, BmsAction.IncreaseScrollSpeed)]
+    [TestCase(BmsLayoutVariant.Pms9KDouble, BmsAction.DecreaseScrollSpeed)]
     public void RegistersAndTranslatesOneDigitalButtonForEachLayout(BmsLayoutVariant variant, BmsAction action)
     {
         var session = new BmsControllerBindings(variant, new([new("pad")], []));
@@ -71,7 +74,7 @@ public partial class BmsControllerBindingsTest
             Assert.That(session.TryRegisterButton(action, input), Is.True);
 
         Assert.That(session.TryRegisterButton(BmsAction.Scratch, presses[0].Event), Is.False);
-        Assert.That(session.TryRegisterButton(BmsAction.IncreaseScrollSpeed, presses[0].Event), Is.False);
+        Assert.That(session.TryRegisterButton((BmsAction)999, presses[0].Event), Is.False);
         Assert.That(presses.Select(press => session.TranslateButton(press.Event)),
             Is.EqualTo(actions.Select(action => (action, true))));
         Assert.That(presses.Reverse().Select(press => session.TranslateButton(press.Event with { Value = 0 })),
@@ -235,37 +238,54 @@ public partial class BmsControllerBindingsTest
             var keyboard = new RealmKeyBinding(BmsAction.Key1, new KeyCombination(InputKey.Q), ruleset.ShortName, (int)BmsLayoutVariant.Bme7K);
             var conventionalPad = new RealmKeyBinding(GlobalAction.Back, new KeyCombination(InputKey.Joystick1));
             var existing = bindingRows([keyboard, conventionalPad]);
+            var legacy = JsonSerializer.Serialize(new Dictionary<BmsLayoutVariant, BmsControllerProfile>
+            {
+                [BmsLayoutVariant.Bme7K] = new([new("a", "serial")], [new(0, 5, BmsAction.Scratch)]),
+                [otherVariant] = new([new("b")], [new(0, 5, otherAction)]),
+            });
+            Guid bmsSetupId = default;
+            Guid otherSetupId = default;
 
             using (var realm = new RealmAccess(storage, database))
             using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
             {
                 realm.Write(r => { r.Add(keyboard); r.Add(conventionalPad); });
-                Assert.That(config.GetControllerProfile(BmsLayoutVariant.Bme7K), Is.Null);
-                Assert.That(config.TrySaveControllerProfile(BmsLayoutVariant.Bme7K, new([new("a", "serial")], [new(0, 5, BmsAction.Scratch)])), Is.True);
-                Assert.That(config.TrySaveControllerProfile(otherVariant, new([new("b")], [new(0, 5, otherAction)])), Is.True);
+                Assert.That(config.GetControllerProfiles()!.Setups, Is.Empty);
+                config.SetValue(BmsRulesetSetting.ControllerProfilesV1, legacy);
+                var profiles = config.GetControllerProfiles()!;
+                bmsSetupId = profiles.Selected[BmsLayoutVariant.Bme7K];
+                otherSetupId = profiles.Selected[otherVariant];
+                Assert.That(bmsSetupId, Is.Not.EqualTo(otherSetupId));
+                Assert.That(config.Get<string>(BmsRulesetSetting.ControllerProfilesV1), Is.EqualTo(legacy));
+
                 Assert.That(config.Save(), Is.True);
             }
 
             using (var realm = new RealmAccess(storage, database))
             using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
             {
-                var bms = new BmsControllerBindings(BmsLayoutVariant.Bme7K, config.GetControllerProfile(BmsLayoutVariant.Bme7K)!);
-                var other = new BmsControllerBindings(otherVariant, config.GetControllerProfile(otherVariant)!);
+                var profiles = config.GetControllerProfiles()!;
+                var bms = new BmsControllerBindings(BmsLayoutVariant.Bme7K, profiles.GetBindings(profiles.Setups.Single(setup => setup.Id == bmsSetupId)));
+                var other = new BmsControllerBindings(otherVariant, profiles.GetBindings(profiles.Setups.Single(setup => setup.Id == otherSetupId)));
+
                 bms.UpdateDevices([device(23, "a", "serial"), device(17, "b")]);
                 other.UpdateDevices([device(17, "b"), device(23, "a", "serial")]);
                 Assert.That(bms.TranslateButton(button(23, 5, true)), Is.EqualTo((BmsAction.Scratch, true)));
                 Assert.That(bms.TranslateButton(button(17, 5, true)), Is.Null);
                 Assert.That(other.TranslateButton(button(17, 5, true)), Is.EqualTo((otherAction, true)));
                 Assert.That(other.TranslateButton(button(23, 5, true)), Is.Null);
-                Assert.That(config.TrySaveControllerProfile(BmsLayoutVariant.Bme7K, null), Is.True);
+                Assert.That(config.TryUpdateControllerProfiles(profiles => profiles.ResetBindings(bmsSetupId)), Is.True);
                 Assert.That(config.Save(), Is.True);
             }
 
             using (var realm = new RealmAccess(storage, database))
             using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
             {
-                Assert.That(config.GetControllerProfile(BmsLayoutVariant.Bme7K), Is.Null);
-                Assert.That(config.GetControllerProfile(otherVariant)!.Buttons, Is.EqualTo(new[] { new BmsControllerButtonBinding(0, 5, otherAction) }));
+                var profiles = config.GetControllerProfiles()!;
+                Assert.That(profiles.Setups.Single(setup => setup.Id == bmsSetupId).Buttons, Is.Empty);
+                Assert.That(profiles.Setups.Single(setup => setup.Id == otherSetupId).Buttons, Is.EqualTo(new[] { new BmsControllerButtonBinding(0, 5, otherAction) }));
+                Assert.That(config.Get<string>(BmsRulesetSetting.ControllerProfilesV1), Is.EqualTo(legacy));
+
                 Assert.That(realm.Run(r => bindingRows(r.All<RealmKeyBinding>().ToArray())), Is.EquivalentTo(existing));
             }
         });
@@ -280,17 +300,153 @@ public partial class BmsControllerBindingsTest
     public void RejectsInvalidProfilesAndPreservesUnreadableStorage()
     {
         using var config = new BmsRulesetConfigManager(null, new BmsRuleset().RulesetInfo);
-        Assert.That(config.TrySaveControllerProfile(BmsLayoutVariant.Pms9K2P, new([], [])), Is.False);
-        Assert.That(config.TrySaveControllerProfile(BmsLayoutVariant.Pms9K, new([new("b")], [new(0, 1, BmsAction.Scratch)])), Is.False);
-        Assert.That(config.TrySaveControllerProfile(BmsLayoutVariant.Pms9K, new([new("b")], [new(1, 1, BmsAction.PmsKey1)])), Is.False);
-        Assert.That(config.TrySaveControllerProfile(BmsLayoutVariant.Pms9K,
-            new([new("b")], [new(0, 1, BmsAction.PmsKey1), new(0, 1, BmsAction.PmsKey2)])), Is.False);
-        Assert.That(config.GetControllerProfile(BmsLayoutVariant.Pms9K), Is.Null);
+        Assert.That(new BmsControllerProfile([], []).IsValidFor(BmsLayoutVariant.Pms9K2P), Is.False);
+        Assert.That(new BmsControllerProfile([new("b")], [new(0, 1, BmsAction.Scratch)]).IsValidFor(BmsLayoutVariant.Pms9K), Is.False);
+        Assert.That(new BmsControllerProfile([new("b")], [new(1, 1, BmsAction.PmsKey1)]).IsValidFor(BmsLayoutVariant.Pms9K), Is.False);
+        Assert.That(new BmsControllerProfile([new("b")], [new(0, 1, BmsAction.PmsKey1), new(0, 1, BmsAction.PmsKey2)])
+                            .IsValidFor(BmsLayoutVariant.Pms9K), Is.False);
 
         config.SetValue(BmsRulesetSetting.ControllerProfilesV1, "{broken");
-        Assert.That(config.GetControllerProfile(BmsLayoutVariant.Pms9K), Is.Null);
-        Assert.That(config.TrySaveControllerProfile(BmsLayoutVariant.Pms9K, new([new("b")], [])), Is.False);
+        Assert.That(config.GetControllerProfiles(), Is.Null);
+        Assert.That(config.TryUpdateControllerProfiles(profiles => profiles), Is.False);
         Assert.That(config.Get<string>(BmsRulesetSetting.ControllerProfilesV1), Is.EqualTo("{broken"));
+        Assert.That(config.Get<string>(BmsRulesetSetting.ControllerProfilesV2), Is.Empty);
+
+        config.SetValue(BmsRulesetSetting.ControllerProfilesV1, string.Empty);
+        config.SetValue(BmsRulesetSetting.ControllerProfilesV2, """{"Controllers":{},"Setups":[],"Selected":{"Bme7K":"20000000-0000-0000-0000-000000000001"}}""");
+        Assert.That(config.GetControllerProfiles(), Is.Null);
+        Assert.That(config.TryUpdateControllerProfiles(profiles => profiles), Is.False);
+        Assert.That(config.Get<string>(BmsRulesetSetting.ControllerProfilesV2), Does.Contain("20000000-0000-0000-0000-000000000001"));
+    }
+
+    [Test]
+    public void RetainsIndependentControllersDisksAndFirmwareAcrossRealmReopen()
+    {
+        using var host = new TestRunHeadlessGameHost($"{nameof(BmsControllerBindingsTest)}-{Guid.NewGuid()}");
+        var game = new ConfigTestGame(() =>
+        {
+            using var storage = new TemporaryNativeStorage($"{nameof(BmsControllerBindingsTest)}-{Guid.NewGuid()}", host);
+            var ruleset = new BmsRuleset().RulesetInfo;
+            BmsControllerSlot phoenix = new(Guid.NewGuid(), Guid.NewGuid());
+            var digital = phoenix with { FirmwareId = Guid.NewGuid() };
+            BmsControllerSlot yuan = new(Guid.NewGuid(), Guid.NewGuid());
+            BmsControllerSlot pms = new(Guid.NewGuid(), Guid.NewGuid());
+            var seven = new BmsControllerSetup(Guid.NewGuid(), BmsLayoutVariant.Bme7K, [phoenix],
+                [new(0, 2, BmsAction.Key1)], [new(0, 0, BmsAction.Scratch)]);
+            var right = new BmsControllerSetup(Guid.NewGuid(), BmsLayoutVariant.Bme7K2P, [phoenix], [], [new(0, 0, BmsAction.Scratch)]);
+            var dp = new BmsControllerSetup(Guid.NewGuid(), BmsLayoutVariant.Bme7KDouble, [phoenix],
+                [], [new(0, 0, BmsAction.Scratch), new(0, 1, BmsAction.P2Scratch)]);
+            var other = new BmsControllerSetup(Guid.NewGuid(), BmsLayoutVariant.Bme7K, [yuan], [new(0, 4, BmsAction.Key2)], []);
+            var pop = new BmsControllerSetup(Guid.NewGuid(), BmsLayoutVariant.Pms9K, [pms], [new(0, 8, BmsAction.PmsKey9)], []);
+            var firmware = new BmsControllerSetup(Guid.NewGuid(), BmsLayoutVariant.Bme7K, [digital], [new(0, 5, BmsAction.ScratchReverse)], []);
+            var profiles = new BmsControllerProfiles(new()
+            {
+                [phoenix.ControllerId] = new("PHOENIXWAN", new()
+                {
+                    [phoenix.FirmwareId] = new(new("analog", "one"), [new(BmsControllerScratchKind.Analog, 0, 256, 1440, 73),
+                        new(BmsControllerScratchKind.Analog, 1, 1024, 720, 25, true)]),
+                    [digital.FirmwareId] = new(new("buttons", "one"), [new(BmsControllerScratchKind.Digital)]),
+                }),
+                [yuan.ControllerId] = new("YuanCon", new() { [yuan.FirmwareId] = new(new("yuan", "two"), []) }),
+                [pms.ControllerId] = new("PMS", new() { [pms.FirmwareId] = new(new("pms", "three"), []) }),
+            }, [seven, right, dp, other, pop, firmware], new()
+            {
+                [BmsLayoutVariant.Bme7K] = seven.Id,
+                [BmsLayoutVariant.Bme7K2P] = right.Id,
+                [BmsLayoutVariant.Bme7KDouble] = dp.Id,
+                [BmsLayoutVariant.Pms9K] = pop.Id,
+            });
+
+            using (var realm = new RealmAccess(storage, "profiles.realm"))
+            using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
+            {
+                Assert.That(config.TryUpdateControllerProfiles(_ => profiles), Is.True);
+                Assert.That(config.TryUpdateControllerProfiles(current =>
+                {
+                    current.Selected[BmsLayoutVariant.Bme7K] = other.Id;
+                    return current;
+                }), Is.True);
+                Assert.That(config.Save(), Is.True);
+            }
+
+            using (var realm = new RealmAccess(storage, "profiles.realm"))
+            using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
+            {
+                var reloaded = config.GetControllerProfiles()!;
+                Assert.That(reloaded.Selected[BmsLayoutVariant.Bme7K], Is.EqualTo(other.Id));
+                var assignments = reloaded.Setups.ToDictionary(setup => setup.Id);
+                Assert.That(assignments[seven.Id].Buttons.Single(), Is.EqualTo(new BmsControllerButtonBinding(0, 2, BmsAction.Key1)));
+                Assert.That(assignments[pop.Id].Buttons.Single().Action, Is.EqualTo(BmsAction.PmsKey9));
+                Assert.That(assignments[right.Id].Devices.Single(), Is.EqualTo(assignments[seven.Id].Devices.Single()));
+                Assert.That(reloaded.GetFirmware(phoenix).Disks.Select(disk => (disk.Axis, disk.Period, disk.UnitsPerTurn, disk.Deadzone, disk.Inverted)),
+                    Is.EqualTo(new[] { ((byte?)0, (int?)256, (int?)1440, 73m, false), ((byte?)1, (int?)1024, (int?)720, 25m, true) }));
+                Assert.That(reloaded.GetFirmware(digital).Disks.Single().Kind, Is.EqualTo(BmsControllerScratchKind.Digital));
+                Assert.That(assignments[dp.Id].Scratch.Select(binding => (binding.Disk, binding.Action)),
+                    Is.EqualTo(new[] { (0, BmsAction.Scratch), (1, BmsAction.P2Scratch) }));
+                Assert.That(config.TryUpdateControllerProfiles(current => current.ResetBindings(seven.Id)), Is.True);
+                Assert.That(config.TryUpdateControllerProfiles(current =>
+                {
+                    current.Selected[BmsLayoutVariant.Bme7K] = seven.Id;
+                    return current;
+                }), Is.True);
+                Assert.That(config.Save(), Is.True);
+            }
+
+            using (var realm = new RealmAccess(storage, "profiles.realm"))
+            using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
+            {
+                var reloaded = config.GetControllerProfiles()!;
+                var assignments = reloaded.Setups.ToDictionary(setup => setup.Id);
+                Assert.That(reloaded.Selected[BmsLayoutVariant.Bme7K], Is.EqualTo(seven.Id));
+                Assert.That(assignments[seven.Id].Buttons, Is.Empty);
+                Assert.That(assignments[seven.Id].Scratch, Is.Empty);
+                Assert.That(assignments[other.Id].Buttons.Single().Action, Is.EqualTo(BmsAction.Key2));
+                Assert.That(assignments[firmware.Id].Buttons.Single().Action, Is.EqualTo(BmsAction.ScratchReverse));
+                Assert.That(reloaded.GetFirmware(phoenix).Disks.Select(disk => disk.Deadzone), Is.EqualTo(new[] { 73m, 25m }));
+                Assert.That(reloaded.Controllers.Keys, Is.EquivalentTo(new[] { phoenix.ControllerId, yuan.ControllerId, pms.ControllerId }));
+            }
+        });
+        host.Run(game);
+        if (game.Error != null)
+            throw game.Error;
+    }
+
+    [Test]
+    public void LegacyMigrationSharesOnlyUnambiguousPhysicalIdentities()
+    {
+        using var config = new BmsRulesetConfigManager(null, new BmsRuleset().RulesetInfo);
+        var known = new BmsControllerDeviceIdentity("serial pad", "genuine");
+        var ambiguous = new BmsControllerDeviceIdentity("anonymous pad");
+        config.SetValue(BmsRulesetSetting.ControllerProfilesV1, JsonSerializer.Serialize(new Dictionary<BmsLayoutVariant, BmsControllerProfile>
+        {
+            [BmsLayoutVariant.Bme7K] = new([known], [new(0, 1, BmsAction.Key1)]),
+            [BmsLayoutVariant.Bme7K2P] = new([known], [new(0, 2, BmsAction.Key2)]),
+            [BmsLayoutVariant.Bme7KDouble] = new([ambiguous, ambiguous], [new(0, 0, BmsAction.Key1), new(1, 0, BmsAction.P2Key1)]),
+        }));
+
+        var setups = config.GetControllerProfiles()!.Setups.ToDictionary(setup => setup.Variant);
+        Assert.That(setups[BmsLayoutVariant.Bme7K].Devices.Single(), Is.EqualTo(setups[BmsLayoutVariant.Bme7K2P].Devices.Single()));
+        var dp = setups[BmsLayoutVariant.Bme7KDouble];
+        Assert.That(dp.Devices[0].ControllerId, Is.Not.EqualTo(dp.Devices[1].ControllerId));
+        Assert.That(dp.Buttons.Select(binding => (binding.DeviceSlot, binding.Action)),
+            Is.EqualTo(new[] { (0, BmsAction.Key1), (1, BmsAction.P2Key1) }));
+    }
+
+    [Test]
+    public void DistinguishesIncompatibleJoystickShapesWithTheSameModelAndSerial()
+    {
+        var session = new BmsControllerBindings(BmsLayoutVariant.Bme7K, new(
+            [new("same-model", "same-unit", Axes: 2, Buttons: 12), new("same-model", "same-unit", Axes: 0, Buttons: 16)],
+            [new(0, 3, BmsAction.Key1), new(1, 3, BmsAction.ScratchReverse)]));
+        var analog = device(12, "same-model", "same-unit") with { Axes = 2, Buttons = 12 };
+        session.UpdateDevices([analog]);
+        Assert.That(session.TranslateButton(button(12, 3, true)), Is.EqualTo((BmsAction.Key1, true)));
+        var digital = analog with { Id = 27, Axes = 0, Buttons = 16 };
+        session.UpdateDevices([digital]);
+        Assert.That(session.TranslateButton(button(12, 3, true)), Is.Null);
+        Assert.That(session.TranslateButton(button(27, 3, true)), Is.EqualTo((BmsAction.ScratchReverse, true)));
+        session.UpdateDevices([digital with { Id = 35, Buttons = 15 }]);
+        Assert.That(session.TranslateButton(button(35, 3, true)), Is.Null);
     }
 
     private static BmsControllerEvent button(uint id, byte channel, bool down) =>

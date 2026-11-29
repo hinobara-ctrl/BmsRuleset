@@ -1,0 +1,98 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using osu.Game.Rulesets.BmsRuleset.BmsParser;
+using osu.Game.Rulesets.BmsRuleset.Gameplay.Configuration;
+
+namespace osu.Game.Rulesets.BmsRuleset.IO.Input;
+
+internal enum BmsControllerScratchKind
+{
+    None,
+    Digital,
+    Analog,
+}
+
+internal sealed record BmsControllerDisk(BmsControllerScratchKind Kind, byte? Axis = null, int? Period = null,
+                                        int? UnitsPerTurn = null, decimal Deadzone = 50, bool Inverted = false)
+{
+    internal bool IsCalibrated => Kind == BmsControllerScratchKind.Analog && Axis.HasValue && Period >= 2 && UnitsPerTurn > 0;
+
+    internal bool IsValid => Enum.IsDefined(Kind) && Deadzone is >= 0 and <= 100
+                             && (Period == null || Period is >= 2 and <= 65536) && (UnitsPerTurn == null || UnitsPerTurn > 0);
+}
+
+internal sealed record BmsControllerFirmware(BmsControllerDeviceIdentity Identity, BmsControllerDisk[] Disks);
+internal sealed record BmsPhysicalController(string? Name, Dictionary<Guid, BmsControllerFirmware> Firmware);
+internal readonly record struct BmsControllerSlot(Guid ControllerId, Guid FirmwareId);
+internal readonly record struct BmsControllerScratchBinding(int DeviceSlot, int Disk, BmsAction Action);
+internal sealed record BmsControllerSetup(Guid Id, BmsLayoutVariant Variant, BmsControllerSlot[] Devices,
+                                         BmsControllerButtonBinding[] Buttons, BmsControllerScratchBinding[] Scratch);
+
+internal sealed record BmsControllerProfiles(Dictionary<Guid, BmsPhysicalController> Controllers, BmsControllerSetup[] Setups,
+                                             Dictionary<BmsLayoutVariant, Guid> Selected)
+{
+    internal BmsControllerFirmware GetFirmware(BmsControllerSlot slot) => Controllers[slot.ControllerId].Firmware[slot.FirmwareId];
+
+    internal BmsControllerProfile GetBindings(BmsControllerSetup setup) =>
+        new(setup.Devices.Select(slot => GetFirmware(slot).Identity).ToArray(), setup.Buttons);
+
+    internal BmsControllerProfiles ResetBindings(Guid setupId) =>
+        this with { Setups = Setups.Select(setup => setup.Id == setupId ? setup with { Buttons = [], Scratch = [] } : setup).ToArray() };
+
+    internal bool IsValid() => Controllers != null && Setups != null && Selected != null
+        && Controllers.All(entry => entry.Key != Guid.Empty && entry.Value?.Firmware is { Count: > 0 } firmware
+            && firmware.All(mode => mode.Key != Guid.Empty && mode.Value?.Disks is { } disks && !string.IsNullOrWhiteSpace(mode.Value.Identity.Model)
+                && disks.All(disk => disk?.IsValid == true)
+                && disks.Where(disk => disk.Kind == BmsControllerScratchKind.Analog && disk.Axis.HasValue).Select(disk => disk.Axis).Distinct().Count()
+                    == disks.Count(disk => disk.Kind == BmsControllerScratchKind.Analog && disk.Axis.HasValue)))
+        && Setups.All(setup => setup != null && setup.Id != Guid.Empty && setup.Devices != null && setup.Scratch != null
+            && setup.Devices.Select(slot => slot.ControllerId).Distinct().Count() == setup.Devices.Length
+            && setup.Devices.All(slot => Controllers.TryGetValue(slot.ControllerId, out var controller) && controller.Firmware.ContainsKey(slot.FirmwareId))
+            && GetBindings(setup).IsValidFor(setup.Variant)
+            && setup.Scratch.All(binding => isValidScratch(setup, binding))
+            && setup.Scratch.DistinctBy(binding => (binding.DeviceSlot, binding.Disk)).Count() == setup.Scratch.Length
+            && setup.Scratch.DistinctBy(binding => binding.Action).Count() == setup.Scratch.Length)
+        && Setups.DistinctBy(setup => setup.Id).Count() == Setups.Length
+        && Selected.All(selection => Setups.Any(setup => setup.Variant == selection.Key && setup.Id == selection.Value));
+
+    private bool isValidScratch(BmsControllerSetup setup, BmsControllerScratchBinding binding) =>
+        binding.DeviceSlot >= 0 && binding.DeviceSlot < setup.Devices.Length && binding.Disk >= 0
+        && GetFirmware(setup.Devices[binding.DeviceSlot]).Disks is { } disks && binding.Disk < disks.Length
+        && disks[binding.Disk].Kind == BmsControllerScratchKind.Analog
+        && BmsKeyBindingConfiguration.ReverseScratchAction(binding.Action).HasValue
+        && BmsKeyBindingConfiguration.ActionToColumn(binding.Action, setup.Variant).HasValue;
+
+    internal static BmsControllerProfiles FromLegacy(Dictionary<BmsLayoutVariant, BmsControllerProfile> legacy)
+    {
+        var controllers = new Dictionary<Guid, BmsPhysicalController>();
+        var setups = new List<BmsControllerSetup>();
+        var selected = new Dictionary<BmsLayoutVariant, Guid>();
+        var shared = new Dictionary<BmsControllerDeviceIdentity, BmsControllerSlot>();
+        var ambiguous = legacy.Values.SelectMany(profile => profile.Devices.GroupBy(identity => identity)
+                              .Where(group => group.Count() > 1).Select(group => group.Key)).ToHashSet();
+        foreach (var (variant, profile) in legacy)
+        {
+            var devices = new BmsControllerSlot[profile.Devices.Length];
+            for (var i = 0; i < devices.Length; i++)
+            {
+                var identity = profile.Devices[i];
+                // A model-only match cannot establish that two old variant slots described the same unit.
+                var canShare = !(string.IsNullOrWhiteSpace(identity.Serial) && string.IsNullOrWhiteSpace(identity.Path)) && !ambiguous.Contains(identity);
+                if (canShare && shared.TryGetValue(identity, out devices[i]))
+                    continue;
+
+                var slot = devices[i] = new BmsControllerSlot(Guid.NewGuid(), Guid.NewGuid());
+                controllers.Add(slot.ControllerId, new BmsPhysicalController(null, new() { [slot.FirmwareId] = new(identity, []) }));
+                if (canShare)
+                    shared.Add(identity, slot);
+            }
+
+            var id = Guid.NewGuid();
+            setups.Add(new BmsControllerSetup(id, variant, devices, profile.Buttons, []));
+            selected.Add(variant, id);
+        }
+
+        return new BmsControllerProfiles(controllers, [.. setups], selected);
+    }
+}

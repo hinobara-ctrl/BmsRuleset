@@ -599,7 +599,7 @@ public unsafe class BmsControllerSdlCaptureTest
     }
 
     // Use the framework's real SDL constructor, queue consumer and input handler with no rendered window.
-    private sealed class FrameworkWindow : IDisposable
+    internal sealed class FrameworkWindow : IDisposable
     {
         private readonly HeadlessGameHost host = new();
         private readonly JoystickHandler standardHandler = new();
@@ -639,6 +639,24 @@ public unsafe class BmsControllerSdlCaptureTest
         {
             poll.Invoke(window, null);
             RaiseUpdate();
+        }
+
+        public void PushTrace(IEnumerable<BmsControllerEvent> batch)
+        {
+            foreach (var input in batch)
+            {
+                var id = (SDL_JoystickID)input.DeviceId!.Value;
+                var native = input.Kind == BmsControllerEventKind.Axis
+                    ? new SDL_Event { jaxis = new SDL_JoyAxisEvent
+                      {
+                          type = SDL_EventType.SDL_EVENT_JOYSTICK_AXIS_MOTION, which = id, axis = input.Channel, value = input.Value,
+                      } }
+                    : createButton(id, input.Channel, input.Value != 0);
+                native.common.timestamp = input.TimestampNanoseconds;
+                Assert.That((bool)SDL_PushEvent(&native), Is.True, SDL_GetError());
+            }
+
+            Poll();
         }
 
         public void RaiseUpdate() => (update.GetValue(window) as Action)?.Invoke();

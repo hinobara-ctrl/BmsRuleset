@@ -23,7 +23,8 @@ internal enum BmsControllerEventKind
 
 internal readonly record struct BmsControllerEvent(BmsControllerEventKind Kind, uint? DeviceId, ulong TimestampNanoseconds, byte Channel = 0, short Value = 0);
 
-internal readonly record struct BmsControllerDevice(uint Id, string Model, string? Name, string? Serial, string? Path);
+internal readonly record struct BmsControllerDevice(uint Id, string Model, string? Name, string? Serial, string? Path,
+                                                    int? Axes = null, int? Buttons = null);
 
 internal sealed unsafe class BmsControllerCapture : IDisposable
 {
@@ -45,6 +46,8 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
     private bool faulted;
     private readonly Func<int, uint?> resolveSdl2DeviceIndex;
     private long droppedEvents;
+    private int dispatchedCount;
+    private ulong dispatchTime;
 
     private BmsControllerCapture(IWindow window, bool sdl3, MethodInfo target, int capacity, Func<int, uint?>? resolveSdl2DeviceIndex)
     {
@@ -98,6 +101,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
                 capture = new BmsControllerCapture(window, sdl3, target, capacity, resolveSdl2DeviceIndex);
                 // SDL event watches run before queue insertion. Observe the same events the window actually dispatches.
                 capture.harmony.Patch(target, prefix: new HarmonyMethod(typeof(BmsControllerCapture), sdl3 ? nameof(observeSdl3) : nameof(observeSdl2)));
+                window.Update += capture.completeDispatch;
                 window.Exited += capture.Dispose;
                 Volatile.Write(ref active, capture);
                 return capture;
@@ -114,7 +118,27 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
     internal bool TryRead(out BmsControllerEvent input)
     {
         lock (queueGate)
-            return events.TryDequeue(out input);
+        {
+            if (!events.TryDequeue(out input))
+                return false;
+            if (dispatchedCount > 0)
+                dispatchedCount--;
+            return true;
+        }
+    }
+
+    internal ulong ReadDispatch(List<BmsControllerEvent> batch, out long dropped)
+    {
+        lock (queueGate)
+        {
+            dropped = droppedEvents;
+            while (dispatchedCount > 0)
+            {
+                batch.Add(events.Dequeue());
+                dispatchedCount--;
+            }
+            return dispatchTime;
+        }
     }
 
     internal BmsControllerDevice[] SnapshotDevices()
@@ -146,8 +170,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
             if (axisBaselines.Count == capacity)
                 return false;
 
-            if (axisBaselines.Count == 0)
-                window.Update += captureAxisBaselines;
+
             axisBaselines.Add(request);
             return true;
         }
@@ -171,7 +194,10 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
         return true;
     }
 
-    private void captureAxisBaselines()
+    // SDL2 may reuse the current millisecond for a sample in the next dispatch.
+    internal ulong ClosedThrough(ulong dispatch) => sdl3 ? dispatch : dispatch >= nanoseconds_per_millisecond ? dispatch - 1 : 0;
+
+    private void completeDispatch()
     {
         lock (sessionGate)
         {
@@ -192,6 +218,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
                 {
                     // Update runs after the window drains its dispatch batch. Check for fresh native
                     // joystick events while producers are locked so the snapshot cannot overtake them.
+                    var time = GetMonotonicTimeNanoseconds();
                     var pending = sdl3
                         ? (bool)SDL_HasEvents((uint)SDL_EventType.SDL_EVENT_JOYSTICK_AXIS_MOTION, (uint)SDL_EventType.SDL_EVENT_JOYSTICK_REMOVED)
                         : Sdl2.SDL_HasEvents(Sdl2.SDL_EventType.SDL_JOYAXISMOTION, Sdl2.SDL_EventType.SDL_JOYDEVICEREMOVED) == Sdl2.SDL_bool.SDL_TRUE;
@@ -200,16 +227,18 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
 
                     lock (queueGate)
                     {
+                        dispatchTime = time;
+                        dispatchedCount = events.Count;
                         if (axisBaselines.Count > capacity - events.Count)
                             return;
 
-                        var time = GetMonotonicTimeNanoseconds();
                         foreach (var (device, axis) in axisBaselines)
                         {
                             var position = readAxisBaseline(device, axis);
                             var kind = position.HasValue ? BmsControllerEventKind.AxisBaseline : BmsControllerEventKind.AxisBaselineMissing;
                             events.Enqueue(new(kind, device, time, axis, position.GetValueOrDefault()));
                         }
+                        dispatchedCount = events.Count;
                     }
                 }
                 finally
@@ -245,11 +274,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
             ? Sdl2.SDL_JoystickGetAxis(handle, axis) : null;
     }
 
-    private void cancelAxisBaselines()
-    {
-        axisBaselines.Clear();
-        window.Update -= captureAxisBaselines;
-    }
+    private void cancelAxisBaselines() => axisBaselines.Clear();
 
     public void Dispose()
     {
@@ -263,6 +288,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
                 stopped = true;
 
             cancelAxisBaselines();
+            window.Update -= completeDispatch;
             window.Exited -= Dispose;
             unpatch();
         }
@@ -291,6 +317,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
             // Keep the prefix inert until the owner disposes it outside the running dispatch.
             Volatile.Write(ref faulted, true);
             events.Clear();
+            dispatchedCount = 0;
         }
 
         BmsLogger.Error(exception, "BMS controller capture stopped after an input error.");
@@ -386,7 +413,8 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
                 result[i] = new BmsControllerDevice((uint)id, model(SDL_GetJoystickGUIDForID(id)),
                     Marshal.PtrToStringUTF8((nint)Unsafe_SDL_GetJoystickNameForID(id)),
                     joystick == null ? null : Marshal.PtrToStringUTF8((nint)Unsafe_SDL_GetJoystickSerial(joystick)),
-                    Marshal.PtrToStringUTF8((nint)Unsafe_SDL_GetJoystickPathForID(id)));
+                    Marshal.PtrToStringUTF8((nint)Unsafe_SDL_GetJoystickPathForID(id)),
+                    joystick == null ? null : SDL_GetNumJoystickAxes(joystick), joystick == null ? null : SDL_GetNumJoystickButtons(joystick));
             }
 
             return result;
@@ -412,7 +440,8 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
 
                 var joystick = Sdl2.SDL_JoystickFromInstanceID(id);
                 devices.Add(new BmsControllerDevice((uint)id, model(Sdl2.SDL_JoystickGetDeviceGUID(i)), Sdl2.SDL_JoystickNameForIndex(i),
-                    joystick == 0 ? null : Sdl2.SDL_JoystickGetSerial(joystick), null));
+                    joystick == 0 ? null : Sdl2.SDL_JoystickGetSerial(joystick), null,
+                    joystick == 0 ? null : Sdl2.SDL_JoystickNumAxes(joystick), joystick == 0 ? null : Sdl2.SDL_JoystickNumButtons(joystick)));
             }
 
             return [.. devices];

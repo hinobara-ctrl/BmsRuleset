@@ -6,19 +6,21 @@ using osu.Game.Rulesets.BmsRuleset.Gameplay.Configuration;
 
 namespace osu.Game.Rulesets.BmsRuleset.IO.Input;
 
-internal readonly record struct BmsControllerDeviceIdentity(string Model, string? Serial = null, string? Path = null)
+internal readonly record struct BmsControllerDeviceIdentity(string Model, string? Serial = null, string? Path = null,
+                                                            int? Axes = null, int? Buttons = null)
 {
     internal int MatchPriority(BmsControllerDevice device)
     {
-        if (Model != device.Model)
+        if (Model != device.Model || (Axes.HasValue && Axes != device.Axes) || (Buttons.HasValue && Buttons != device.Buttons))
             return -1;
 
         var samePath = !string.IsNullOrWhiteSpace(Path) && Path == device.Path;
+        var knownShape = Axes.HasValue || Buttons.HasValue ? 1 : 0;
         // A known serial survives a port change. The port distinguishes devices with duplicate serials.
         if (!string.IsNullOrWhiteSpace(Serial))
-            return Serial == device.Serial ? samePath ? 3 : 2 : -1;
+            return Serial == device.Serial ? (samePath ? 6 : 4) + knownShape : -1;
 
-        return string.IsNullOrWhiteSpace(Path) ? 0 : samePath ? 1 : -1;
+        return string.IsNullOrWhiteSpace(Path) ? knownShape : samePath ? 2 + knownShape : -1;
     }
 }
 
@@ -34,7 +36,9 @@ internal sealed record BmsControllerProfile(BmsControllerDeviceIdentity[] Device
         && Buttons.DistinctBy(binding => (binding.DeviceSlot, binding.Button)).Count() == Buttons.Length;
 
     internal static bool AllowsAction(BmsLayoutVariant variant, BmsAction action) =>
-        BmsKeyBindingConfiguration.ActionToColumn(action, variant).HasValue;
+        BmsKeyBindingConfiguration.ActionToColumn(action, variant).HasValue
+        || (action is BmsAction.IncreaseScrollSpeed or BmsAction.DecreaseScrollSpeed
+            && BmsKeyBindingConfiguration.AvailableVariants.Contains((int)variant));
 }
 
 internal sealed class BmsControllerBindings
@@ -59,12 +63,18 @@ internal sealed class BmsControllerBindings
     internal BmsControllerProfile GetProfile() => new([.. devices],
         buttons.Select(binding => new BmsControllerButtonBinding(binding.Key.Slot, binding.Key.Button, binding.Value)).ToArray());
 
-    internal void UpdateDevices(BmsControllerDevice[] connected)
+    internal uint? GetDevice(int slot) => assignments[slot];
+
+    internal void SetDevices(uint?[] assigned) => assigned.CopyTo(assignments, 0);
+
+    internal void UpdateDevices(BmsControllerDevice[] connected, IReadOnlyDictionary<int, uint>? identified = null)
     {
         inventory = [.. connected];
         for (var slot = 0; slot < assignments.Length; slot++)
         {
-            if (assignments[slot] is { } id && !inventory.Any(device => device.Id == id))
+            if (identified?.TryGetValue(slot, out var known) == true && inventory.Any(device => device.Id == known))
+                assignments[slot] = known;
+            else if (assignments[slot] is { } id && (!inventory.Any(device => device.Id == id) || identified?.Values.Contains(id) == true))
                 assignments[slot] = null;
         }
 

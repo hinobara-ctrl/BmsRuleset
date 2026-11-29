@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -22,43 +23,54 @@ public class BmsRulesetConfigManager(SettingsStore? settings, RulesetInfo rulese
 
 
     private readonly Lock controllerProfileGate = new();
+    internal Dictionary<BmsControllerSlot, uint> IdentifiedControllers { get; } = [];
 
-    internal BmsControllerProfile? GetControllerProfile(BmsLayoutVariant variant)
+    internal BmsControllerProfiles? GetControllerProfiles()
     {
         lock (controllerProfileGate)
-        {
-            var profile = readControllerProfiles()?.GetValueOrDefault(variant);
-            return profile?.IsValidFor(variant) == true ? profile : null;
-        }
+            return readControllerProfiles();
     }
 
-    internal bool TrySaveControllerProfile(BmsLayoutVariant variant, BmsControllerProfile? profile)
+    internal bool TryUpdateControllerProfiles(Func<BmsControllerProfiles, BmsControllerProfiles> update)
     {
-        if (!BmsKeyBindingConfiguration.AvailableVariants.Contains((int)variant) || profile?.IsValidFor(variant) == false)
-            return false;
-
         lock (controllerProfileGate)
         {
-            var profiles = readControllerProfiles();
-            if (profiles == null)
+            var existing = readControllerProfiles();
+            if (existing == null)
                 return false;
 
-            if (profile == null)
-                profiles.Remove(variant);
-            else
-                profiles[variant] = profile;
+            var updated = update(existing);
+            if (!updated.IsValid())
+                return false;
 
-            SetValue(BmsRulesetSetting.ControllerProfilesV1, JsonSerializer.Serialize(profiles));
+            SetValue(BmsRulesetSetting.ControllerProfilesV2, JsonSerializer.Serialize(updated));
             return true;
         }
     }
 
-    private Dictionary<BmsLayoutVariant, BmsControllerProfile>? readControllerProfiles()
+    private BmsControllerProfiles? readControllerProfiles()
     {
-        var saved = Get<string>(BmsRulesetSetting.ControllerProfilesV1);
         try
         {
-            return string.IsNullOrEmpty(saved) ? [] : JsonSerializer.Deserialize<Dictionary<BmsLayoutVariant, BmsControllerProfile>>(saved);
+            var current = Get<string>(BmsRulesetSetting.ControllerProfilesV2);
+            if (!string.IsNullOrEmpty(current))
+            {
+                var profiles = JsonSerializer.Deserialize<BmsControllerProfiles>(current);
+                return profiles?.IsValid() == true ? profiles : null;
+            }
+
+            var previous = Get<string>(BmsRulesetSetting.ControllerProfilesV1);
+            if (string.IsNullOrEmpty(previous))
+                return new BmsControllerProfiles([], [], []);
+
+            var legacy = JsonSerializer.Deserialize<Dictionary<BmsLayoutVariant, BmsControllerProfile>>(previous);
+            if (legacy == null || legacy.Any(entry => entry.Value?.IsValidFor(entry.Key) != true))
+                return null;
+
+            var migrated = BmsControllerProfiles.FromLegacy(legacy);
+            // Keep the original setting intact so a downgraded client can still read its profiles.
+            SetValue(BmsRulesetSetting.ControllerProfilesV2, JsonSerializer.Serialize(migrated));
+            return migrated;
         }
         catch (JsonException exception)
         {
@@ -98,6 +110,8 @@ public class BmsRulesetConfigManager(SettingsStore? settings, RulesetInfo rulese
         SetDefault(BmsRulesetSetting.DifficultyTableHistory, string.Empty);
         SetDefault(BmsRulesetSetting.DifficultyTableSubdividedTables, string.Empty);
         SetDefault(BmsRulesetSetting.ControllerProfilesV1, string.Empty);
+        SetDefault(BmsRulesetSetting.ControllerProfilesV2, string.Empty);
+        SetDefault(BmsRulesetSetting.ControllerSupportEnabled, false);
     }
 }
 
@@ -129,4 +143,6 @@ public enum BmsRulesetSetting
     ScoreGraphTargetMode,
     ScoreGraphCustomTargetPercentage,
     ControllerProfilesV1,
+    ControllerProfilesV2,
+    ControllerSupportEnabled,
 }
