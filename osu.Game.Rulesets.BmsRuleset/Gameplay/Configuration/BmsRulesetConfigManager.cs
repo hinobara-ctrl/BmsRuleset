@@ -1,4 +1,10 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
 using osu.Game.Configuration;
+using osu.Game.Rulesets.BmsRuleset.BmsParser;
+using osu.Game.Rulesets.BmsRuleset.IO.Input;
 using osu.Game.Rulesets.Configuration;
 
 namespace osu.Game.Rulesets.BmsRuleset.Gameplay.Configuration;
@@ -13,6 +19,53 @@ public class BmsRulesetConfigManager(SettingsStore? settings, RulesetInfo rulese
     public const double MAX_VISUAL_OFFSET = 500;
     public const double MIN_LONG_NOTE_TAIL_VISUAL_OFFSET = 0;
     public const double MAX_LONG_NOTE_TAIL_VISUAL_OFFSET = 1000;
+
+
+    private readonly Lock controllerProfileGate = new();
+
+    internal BmsControllerProfile? GetControllerProfile(BmsLayoutVariant variant)
+    {
+        lock (controllerProfileGate)
+        {
+            var profile = readControllerProfiles()?.GetValueOrDefault(variant);
+            return profile?.IsValidFor(variant) == true ? profile : null;
+        }
+    }
+
+    internal bool TrySaveControllerProfile(BmsLayoutVariant variant, BmsControllerProfile? profile)
+    {
+        if (!BmsKeyBindingConfiguration.AvailableVariants.Contains((int)variant) || profile?.IsValidFor(variant) == false)
+            return false;
+
+        lock (controllerProfileGate)
+        {
+            var profiles = readControllerProfiles();
+            if (profiles == null)
+                return false;
+
+            if (profile == null)
+                profiles.Remove(variant);
+            else
+                profiles[variant] = profile;
+
+            SetValue(BmsRulesetSetting.ControllerProfilesV1, JsonSerializer.Serialize(profiles));
+            return true;
+        }
+    }
+
+    private Dictionary<BmsLayoutVariant, BmsControllerProfile>? readControllerProfiles()
+    {
+        var saved = Get<string>(BmsRulesetSetting.ControllerProfilesV1);
+        try
+        {
+            return string.IsNullOrEmpty(saved) ? [] : JsonSerializer.Deserialize<Dictionary<BmsLayoutVariant, BmsControllerProfile>>(saved);
+        }
+        catch (JsonException exception)
+        {
+            BmsLogger.Log("Could not read the BMS controller profiles.", exception: exception);
+            return null;
+        }
+    }
 
     protected override void InitialiseDefaults()
     {
@@ -44,6 +97,7 @@ public class BmsRulesetConfigManager(SettingsStore? settings, RulesetInfo rulese
         SetDefault(BmsRulesetSetting.DifficultyTableSources, string.Empty);
         SetDefault(BmsRulesetSetting.DifficultyTableHistory, string.Empty);
         SetDefault(BmsRulesetSetting.DifficultyTableSubdividedTables, string.Empty);
+        SetDefault(BmsRulesetSetting.ControllerProfilesV1, string.Empty);
     }
 }
 
@@ -74,4 +128,5 @@ public enum BmsRulesetSetting
     DefaultScratchPosition,
     ScoreGraphTargetMode,
     ScoreGraphCustomTargetPercentage,
+    ControllerProfilesV1,
 }

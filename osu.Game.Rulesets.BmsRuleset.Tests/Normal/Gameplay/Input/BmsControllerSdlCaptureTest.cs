@@ -12,6 +12,7 @@ using osu.Framework.Input;
 using osu.Framework.Input.Handlers.Joystick;
 using osu.Framework.Input.StateChanges;
 using osu.Framework.Platform;
+using osu.Game.Rulesets.BmsRuleset.BmsParser;
 using osu.Game.Rulesets.BmsRuleset.IO.Input;
 using SDL;
 using Sdl2 = SDL2.SDL;
@@ -87,7 +88,7 @@ public unsafe class BmsControllerSdlCaptureTest
         }));
         Assert.That(samples.Select(input => input.TimestampNanoseconds), Is.Ordered);
         Assert.That(samples[0].TimestampNanoseconds, Is.Positive);
-        Assert.That(capture.DroppedEvents, Is.Zero);
+        Assert.That(capture.DroppedCaptureEvents, Is.Zero);
 
         var standardInputs = client.ReadStandardInput();
         var standardAxes = standardInputs.OfType<JoystickAxisInput>().SelectMany(input => input.Axes);
@@ -164,7 +165,7 @@ public unsafe class BmsControllerSdlCaptureTest
 
         var observed = read(capture);
         Assert.That(observed, Has.Count.EqualTo(capacity));
-        Assert.That(capture.DroppedEvents, Is.EqualTo(16 - capacity));
+        Assert.That(capture.DroppedCaptureEvents, Is.EqualTo(16 - capacity));
         foreach (var group in observed.GroupBy(input => input.DeviceId))
             Assert.That(group.Select(input => input.Channel), Is.EqualTo(Enumerable.Range(group.Key == (uint)left ? 4 : 12, group.Count()).Select(i => (byte)i)));
 
@@ -188,7 +189,7 @@ public unsafe class BmsControllerSdlCaptureTest
         Assert.That(client.ReadStandardInput().OfType<JoystickButtonInput>().SelectMany(input => input.Entries)
                           .Select(entry => entry.IsPressed), Is.EqualTo(new[] { true, false }));
         Assert.That(read(capture).Select(input => input.Value), Is.EqualTo(new short[] { 1, 0 }));
-        Assert.That(capture.DroppedEvents, Is.Zero);
+        Assert.That(capture.DroppedCaptureEvents, Is.Zero);
 
     }
 
@@ -210,7 +211,7 @@ public unsafe class BmsControllerSdlCaptureTest
 
         Assert.That(read(capture), Is.Empty);
         Assert.That(client.ReadStandardInput().OfType<JoystickButtonInput>(), Is.Empty);
-        Assert.That(capture.DroppedEvents, Is.Zero);
+        Assert.That(capture.DroppedCaptureEvents, Is.Zero);
 
     }
 
@@ -322,6 +323,69 @@ public unsafe class BmsControllerSdlCaptureTest
         Assert.That(captured.Select(input => input.Value), Is.EqualTo(new short[] { 1, 0, -2048, 0 }));
     }
 
+    [TestCase(BmsLayoutVariant.Pms9K, 9)]
+    [TestCase(BmsLayoutVariant.Pms9KDouble, 18)]
+    public void TestGenericJoystickFeedsDigitalPmsProfiles(BmsLayoutVariant variant, int buttons)
+    {
+        using var client = new FrameworkWindow();
+        using var capture = startCapture(client);
+        var id = client.AttachJoystick(gamepad: false);
+        Assert.That((bool)SDL_IsGamepad(id), Is.False);
+
+        var device = capture.SnapshotDevices().Single(item => item.Id == (uint)id);
+        var session = new BmsControllerBindings(variant, new([new(device.Model, device.Serial, device.Path)], []));
+        session.UpdateDevices([device]);
+
+        client.SetAxis(id, 0, 1234);
+        Assert.That(read(capture).Where(input => input.Kind == BmsControllerEventKind.Axis && input.Value != 0).Select(input => (input.Channel, input.Value)),
+            Is.EqualTo(new[] { ((byte)0, (short)1234) }));
+
+        var joystick = SDL_GetJoystickFromID(id);
+        for (var button = 0; button < buttons; button++)
+            Assert.That((bool)SDL_SetJoystickVirtualButton(joystick, button, true), Is.True, SDL_GetError());
+        client.Poll();
+
+        var presses = read(capture);
+        Assert.That(presses.Select(press => press.Channel), Is.EqualTo(Enumerable.Range(0, buttons).Select(button => (byte)button)));
+        var expected = Enumerable.Range(0, buttons).Select(button => button < 9 ? BmsAction.PmsKey1 + button : BmsAction.P2PmsKey1 + (button - 9)).ToArray();
+        foreach (var press in presses)
+            Assert.That(session.TryRegisterButton(expected[press.Channel], press), Is.True);
+
+        Assert.That(presses.Select(press => session.TranslateButton(press)), Is.EqualTo(expected.Select(action => (action, true))));
+
+        for (var button = 0; button < buttons; button++)
+            Assert.That((bool)SDL_SetJoystickVirtualButton(joystick, button, false), Is.True, SDL_GetError());
+        client.Poll();
+
+        Assert.That(read(capture).Select(release => session.TranslateButton(release)), Is.EqualTo(expected.Select(action => (action, false))));
+    }
+
+    [Test]
+    public void TestCaptureFailureDoesNotInterruptFrameworkEvents()
+    {
+        using var client = new FrameworkWindow(sdl3: false);
+        using var capture = BmsControllerCapture.TryStart(client.Window,
+            resolveSdl2DeviceIndex: _ => throw new EntryPointNotFoundException("Simulated SDL2 lookup failure."));
+        Assert.That(capture, Is.Not.Null);
+
+        var device = client.AttachSdl2Joystick();
+        Assert.That(capture!.IsFaulted, Is.True);
+        Assert.That(capture.SnapshotDevices(), Is.Empty);
+
+        var joystick = Sdl2.SDL_JoystickFromInstanceID(device);
+        Assert.That(Sdl2.SDL_JoystickSetVirtualButton(joystick, 0, 1), Is.Zero, Sdl2.SDL_GetError());
+        client.Poll();
+        Assert.That(client.ReadStandardInput().OfType<JoystickButtonInput>().SelectMany(input => input.Entries).Select(entry => entry.IsPressed),
+            Is.EqualTo(new[] { true }));
+        Assert.That(read(capture), Is.Empty);
+
+        capture.Dispose();
+        using var restarted = startCapture(client);
+        Assert.That(Sdl2.SDL_JoystickSetVirtualButton(joystick, 0, 0), Is.Zero, Sdl2.SDL_GetError());
+        client.Poll();
+        Assert.That(read(restarted).Select(input => (input.Kind, input.Value)), Is.EqualTo(new[] { (BmsControllerEventKind.Button, (short)0) }));
+    }
+
     private static BmsControllerCapture startCapture(FrameworkWindow client, int capacity = 4096)
     {
         var capture = BmsControllerCapture.TryStart(client.Window, capacity);
@@ -392,18 +456,18 @@ public unsafe class BmsControllerSdlCaptureTest
 
         public void Poll() => poll.Invoke(window, null);
 
-        public SDL_JoystickID AttachJoystick()
+        public SDL_JoystickID AttachJoystick(bool gamepad = true)
         {
             var description = new SDL_VirtualJoystickDesc
             {
                 version = (uint)sizeof(SDL_VirtualJoystickDesc),
-                type = (ushort)SDL_JoystickType.SDL_JOYSTICK_TYPE_GAMEPAD,
+                type = (ushort)(gamepad ? SDL_JoystickType.SDL_JOYSTICK_TYPE_GAMEPAD : SDL_JoystickType.SDL_JOYSTICK_TYPE_UNKNOWN),
                 vendor_id = 0xabcd,
                 product_id = 0xcafe,
                 naxes = 2,
                 nbuttons = 24,
-                axis_mask = 3,
-                button_mask = 1,
+                axis_mask = gamepad ? 3u : 0,
+                button_mask = gamepad ? 1u : 0,
             };
             var id = SDL_AttachVirtualJoystick(&description);
             Assert.That((uint)id, Is.Not.Zero, SDL_GetError());

@@ -38,20 +38,26 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
     private readonly Queue<BmsControllerEvent> events;
     private readonly int capacity;
     private bool stopped;
+    private bool faulted;
+    private readonly Func<int, uint?> resolveSdl2DeviceIndex;
     private long droppedEvents;
 
-    private BmsControllerCapture(IWindow window, bool sdl3, MethodInfo target, int capacity)
+    private BmsControllerCapture(IWindow window, bool sdl3, MethodInfo target, int capacity, Func<int, uint?>? resolveSdl2DeviceIndex)
     {
         this.window = window;
         this.sdl3 = sdl3;
         this.target = target;
         this.capacity = capacity;
+        this.resolveSdl2DeviceIndex = resolveSdl2DeviceIndex ?? resolveSdl2Index;
         events = new Queue<BmsControllerEvent>(capacity);
     }
 
-    internal long DroppedEvents => Interlocked.Read(ref droppedEvents);
+    // SDL may discard events before dispatch. This counter measures only capture queue overflow.
+    internal long DroppedCaptureEvents => Interlocked.Read(ref droppedEvents);
 
-    internal static BmsControllerCapture? TryStart(IWindow? window, int capacity = 4096)
+    internal bool IsFaulted => Volatile.Read(ref faulted);
+
+    internal static BmsControllerCapture? TryStart(IWindow? window, int capacity = 4096, Func<int, uint?>? resolveSdl2DeviceIndex = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
 
@@ -63,28 +69,29 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
             if (active != null || unavailable)
                 return null;
 
-            var framework = typeof(IWindow).Assembly;
-            var sdl3 = framework.GetType("osu.Framework.Platform.SDL3.SDL3Window")?.IsInstanceOfType(window) == true;
-            var backend = sdl3 ? "SDL3" : "SDL2";
-            var windowType = framework.GetType($"osu.Framework.Platform.{backend}.{backend}Window");
-
-            if (windowType?.IsInstanceOfType(window) != true)
-                return null;
-
-            var initialized = sdl3 ? SDL_WasInit(SDL_InitFlags.SDL_INIT_JOYSTICK) != 0 : Sdl2.SDL_WasInit(Sdl2.SDL_INIT_JOYSTICK) != 0;
-            if (!initialized)
-                return null;
-
-            var target = AccessTools.DeclaredMethod(windowType, "HandleEvent", [sdl3 ? typeof(SDL_Event) : typeof(Sdl2.SDL_Event)]);
-            if (target == null || target.ReturnType != typeof(void))
-            {
-                BmsLogger.Log($"BMS controller capture unavailable: {backend} event dispatch signature differs.");
-                return null;
-            }
-
-            var capture = new BmsControllerCapture(window, sdl3, target, capacity);
+            BmsControllerCapture? capture = null;
             try
             {
+                var framework = typeof(IWindow).Assembly;
+                var sdl3 = framework.GetType("osu.Framework.Platform.SDL3.SDL3Window")?.IsInstanceOfType(window) == true;
+                var backend = sdl3 ? "SDL3" : "SDL2";
+                var windowType = framework.GetType($"osu.Framework.Platform.{backend}.{backend}Window");
+
+                if (windowType?.IsInstanceOfType(window) != true)
+                    return null;
+
+                var initialized = sdl3 ? SDL_WasInit(SDL_InitFlags.SDL_INIT_JOYSTICK) != 0 : Sdl2.SDL_WasInit(Sdl2.SDL_INIT_JOYSTICK) != 0;
+                if (!initialized)
+                    return null;
+
+                var target = AccessTools.DeclaredMethod(windowType, "HandleEvent", [sdl3 ? typeof(SDL_Event) : typeof(Sdl2.SDL_Event)]);
+                if (target == null || target.ReturnType != typeof(void))
+                {
+                    BmsLogger.Log($"BMS controller capture unavailable: {backend} event dispatch signature differs.");
+                    return null;
+                }
+
+                capture = new BmsControllerCapture(window, sdl3, target, capacity, resolveSdl2DeviceIndex);
                 // SDL event watches run before queue insertion. Observe the same events the window actually dispatches.
                 capture.harmony.Patch(target, prefix: new HarmonyMethod(typeof(BmsControllerCapture), sdl3 ? nameof(observeSdl3) : nameof(observeSdl2)));
                 window.Exited += capture.Dispose;
@@ -93,8 +100,8 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
             }
             catch (Exception exception)
             {
-                capture.unpatch();
-                BmsLogger.Error(exception, $"Failed to install BMS controller capture for {backend}.");
+                capture?.unpatch();
+                BmsLogger.Error(exception, "Failed to start BMS controller capture.");
                 return null;
             }
         }
@@ -109,7 +116,17 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
     internal BmsControllerDevice[] SnapshotDevices()
     {
         lock (sessionGate)
-            return ReferenceEquals(active, this) ? sdl3 ? snapshotSdl3() : snapshotSdl2() : [];
+        {
+            try
+            {
+                return ReferenceEquals(active, this) && !IsFaulted ? sdl3 ? snapshotSdl3() : snapshotSdl2() : [];
+            }
+            catch (Exception exception)
+            {
+                fail(exception);
+                return [];
+            }
+        }
     }
 
     public void Dispose()
@@ -141,15 +158,33 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
         }
     }
 
-    private void enqueue(BmsControllerEvent input)
+    private void fail(Exception exception)
     {
         lock (queueGate)
         {
-            if (stopped)
+            if (faulted)
+                return;
+
+            // Keep the prefix inert until the owner disposes it outside the running dispatch.
+            Volatile.Write(ref faulted, true);
+            events.Clear();
+        }
+
+        BmsLogger.Error(exception, "BMS controller capture stopped after an input error.");
+    }
+
+    private void enqueue(BmsControllerEvent? input)
+    {
+        if (!input.HasValue)
+            return;
+
+        lock (queueGate)
+        {
+            if (stopped || faulted)
                 return;
 
             if (events.Count < capacity)
-                events.Enqueue(input);
+                events.Enqueue(input.Value);
             else
                 Interlocked.Increment(ref droppedEvents);
         }
@@ -158,43 +193,51 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
     private static void observeSdl3(object __instance, in SDL_Event __0)
     {
         var capture = Volatile.Read(ref active);
-        if (capture == null || !ReferenceEquals(capture.window, __instance))
+        if (capture == null || capture.IsFaulted || !ReferenceEquals(capture.window, __instance))
             return;
 
-        // An SDL gamepad can publish both representations of one physical edge.
-        BmsControllerEvent? input = __0.Type switch
+        try
         {
-            SDL_EventType.SDL_EVENT_JOYSTICK_ADDED => new(BmsControllerEventKind.Connected, (uint)__0.jdevice.which, __0.jdevice.timestamp),
-            SDL_EventType.SDL_EVENT_JOYSTICK_REMOVED => new(BmsControllerEventKind.Disconnected, (uint)__0.jdevice.which, __0.jdevice.timestamp),
-            SDL_EventType.SDL_EVENT_JOYSTICK_BUTTON_DOWN or SDL_EventType.SDL_EVENT_JOYSTICK_BUTTON_UP
-                => new(BmsControllerEventKind.Button, (uint)__0.jbutton.which, __0.jbutton.timestamp, __0.jbutton.button, __0.jbutton.down ? (short)1 : (short)0),
-            SDL_EventType.SDL_EVENT_JOYSTICK_AXIS_MOTION => new(BmsControllerEventKind.Axis, (uint)__0.jaxis.which, __0.jaxis.timestamp, __0.jaxis.axis, __0.jaxis.value),
-            _ => null,
-        };
-
-        if (input.HasValue)
-            capture.enqueue(input.Value);
+            // An SDL gamepad can publish both representations of one physical edge.
+            capture.enqueue(__0.Type switch
+            {
+                SDL_EventType.SDL_EVENT_JOYSTICK_ADDED => new(BmsControllerEventKind.Connected, (uint)__0.jdevice.which, __0.jdevice.timestamp),
+                SDL_EventType.SDL_EVENT_JOYSTICK_REMOVED => new(BmsControllerEventKind.Disconnected, (uint)__0.jdevice.which, __0.jdevice.timestamp),
+                SDL_EventType.SDL_EVENT_JOYSTICK_BUTTON_DOWN or SDL_EventType.SDL_EVENT_JOYSTICK_BUTTON_UP
+                    => new(BmsControllerEventKind.Button, (uint)__0.jbutton.which, __0.jbutton.timestamp, __0.jbutton.button, __0.jbutton.down ? (short)1 : (short)0),
+                SDL_EventType.SDL_EVENT_JOYSTICK_AXIS_MOTION => new(BmsControllerEventKind.Axis, (uint)__0.jaxis.which, __0.jaxis.timestamp, __0.jaxis.axis, __0.jaxis.value),
+                _ => null,
+            });
+        }
+        catch (Exception exception)
+        {
+            capture.fail(exception);
+        }
     }
 
     private static void observeSdl2(object __instance, in Sdl2.SDL_Event __0)
     {
         var capture = Volatile.Read(ref active);
-        if (capture == null || !ReferenceEquals(capture.window, __instance))
+        if (capture == null || capture.IsFaulted || !ReferenceEquals(capture.window, __instance))
             return;
 
-        // SDL2 uses an index for additions and a connection ID everywhere else.
-        BmsControllerEvent? input = __0.type switch
+        try
         {
-            Sdl2.SDL_EventType.SDL_JOYDEVICEADDED => new(BmsControllerEventKind.Connected, resolveSdl2Index(__0.jdevice.which), __0.jdevice.timestamp * 1_000_000UL),
-            Sdl2.SDL_EventType.SDL_JOYDEVICEREMOVED => new(BmsControllerEventKind.Disconnected, (uint)__0.jdevice.which, __0.jdevice.timestamp * 1_000_000UL),
-            Sdl2.SDL_EventType.SDL_JOYBUTTONDOWN or Sdl2.SDL_EventType.SDL_JOYBUTTONUP
-                => new(BmsControllerEventKind.Button, (uint)__0.jbutton.which, __0.jbutton.timestamp * 1_000_000UL, __0.jbutton.button, __0.jbutton.state),
-            Sdl2.SDL_EventType.SDL_JOYAXISMOTION => new(BmsControllerEventKind.Axis, (uint)__0.jaxis.which, __0.jaxis.timestamp * 1_000_000UL, __0.jaxis.axis, __0.jaxis.axisValue),
-            _ => null,
-        };
-
-        if (input.HasValue)
-            capture.enqueue(input.Value);
+            // SDL2 uses an index for additions and a connection ID everywhere else.
+            capture.enqueue(__0.type switch
+            {
+                Sdl2.SDL_EventType.SDL_JOYDEVICEADDED => new(BmsControllerEventKind.Connected, capture.resolveSdl2DeviceIndex(__0.jdevice.which), __0.jdevice.timestamp * 1_000_000UL),
+                Sdl2.SDL_EventType.SDL_JOYDEVICEREMOVED => new(BmsControllerEventKind.Disconnected, (uint)__0.jdevice.which, __0.jdevice.timestamp * 1_000_000UL),
+                Sdl2.SDL_EventType.SDL_JOYBUTTONDOWN or Sdl2.SDL_EventType.SDL_JOYBUTTONUP
+                    => new(BmsControllerEventKind.Button, (uint)__0.jbutton.which, __0.jbutton.timestamp * 1_000_000UL, __0.jbutton.button, __0.jbutton.state),
+                Sdl2.SDL_EventType.SDL_JOYAXISMOTION => new(BmsControllerEventKind.Axis, (uint)__0.jaxis.which, __0.jaxis.timestamp * 1_000_000UL, __0.jaxis.axis, __0.jaxis.axisValue),
+                _ => null,
+            });
+        }
+        catch (Exception exception)
+        {
+            capture.fail(exception);
+        }
     }
 
     private static uint? resolveSdl2Index(int index)
