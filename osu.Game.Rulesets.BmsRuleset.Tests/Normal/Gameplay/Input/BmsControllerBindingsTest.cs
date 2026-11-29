@@ -180,8 +180,51 @@ public partial class BmsControllerBindingsTest
         Assert.That(session.TranslateButton(button(77, 4, true)), Is.Null);
     }
 
+[TestCase(false)]
+    [TestCase(true)]
+    public void StaggeredReconnectAfterPortSwapUsesOnlyDistinguishableIdentity(bool duplicateSerial)
+    {
+        var leftSerial = "A";
+        var rightSerial = duplicateSerial ? leftSerial : "B";
+        var session = new BmsControllerBindings(BmsLayoutVariant.Bme7KDouble,
+            new([new("pad", leftSerial, "left"), new("pad", rightSerial, "right")],
+                [new(0, 3, BmsAction.Key1), new(1, 3, BmsAction.P2Key1)]));
+
+        session.UpdateDevices([device(10, "pad", rightSerial, "right")]);
+        Assert.That(session.TranslateButton(button(10, 3, true)), Is.EqualTo((BmsAction.P2Key1, true)));
+
+        session.UpdateDevices([device(10, "pad", rightSerial, "right"), device(20, "pad", leftSerial, "left")]);
+        Assert.That(session.TranslateButton(button(20, 3, true)), Is.EqualTo((BmsAction.Key1, true)));
+
+        session.UpdateDevices([]);
+        session.UpdateDevices([device(30, "pad", rightSerial, "left")]);
+        var fromLeftPort = duplicateSerial ? BmsAction.Key1 : BmsAction.P2Key1;
+        var fromRightPort = duplicateSerial ? BmsAction.P2Key1 : BmsAction.Key1;
+        Assert.That(session.TranslateButton(button(30, 3, true)), Is.EqualTo((fromLeftPort, true)));
+
+        session.UpdateDevices([device(30, "pad", rightSerial, "left"), device(40, "pad", leftSerial, "right")]);
+        Assert.That(session.TranslateButton(button(30, 3, true)), Is.EqualTo((fromLeftPort, true)));
+        Assert.That(session.TranslateButton(button(40, 3, true)), Is.EqualTo((fromRightPort, true)));
+    }
+
     [Test]
-    public void PreservesExistingBindingsAndPersistsPerVariantThroughReopen()
+    public void MultipleButtonsCanRemainBoundToOneAction()
+    {
+        var session = new BmsControllerBindings(BmsLayoutVariant.Bme7K, new([new("pad")], []));
+        session.UpdateDevices([device(10, "pad")]);
+
+        Assert.That(session.TryRegisterButton(BmsAction.Key1, button(10, 3, true)), Is.True);
+        Assert.That(session.TryRegisterButton(BmsAction.Key1, button(10, 4, true)), Is.True);
+        Assert.That(session.GetProfile().Buttons, Is.EquivalentTo(new[]
+        {
+            new BmsControllerButtonBinding(0, 3, BmsAction.Key1),
+            new BmsControllerButtonBinding(0, 4, BmsAction.Key1),
+        }));
+    }
+
+    [TestCase(BmsLayoutVariant.Pms9K, BmsAction.PmsKey9)]
+    [TestCase(BmsLayoutVariant.Bme7K2P, BmsAction.ScratchReverse, TestName = "PreservesSeparate7KAnd7K2PProfilesThroughRealmReopenAndReset")]
+    public void PreservesExistingBindingsAndPersistsPerVariantThroughReopen(BmsLayoutVariant otherVariant, BmsAction otherAction)
     {
         using var host = new TestRunHeadlessGameHost($"{nameof(BmsControllerBindingsTest)}-{Guid.NewGuid()}");
         var game = new ConfigTestGame(() =>
@@ -199,7 +242,7 @@ public partial class BmsControllerBindingsTest
                 realm.Write(r => { r.Add(keyboard); r.Add(conventionalPad); });
                 Assert.That(config.GetControllerProfile(BmsLayoutVariant.Bme7K), Is.Null);
                 Assert.That(config.TrySaveControllerProfile(BmsLayoutVariant.Bme7K, new([new("a", "serial")], [new(0, 5, BmsAction.Scratch)])), Is.True);
-                Assert.That(config.TrySaveControllerProfile(BmsLayoutVariant.Pms9K, new([new("b")], [new(0, 5, BmsAction.PmsKey9)])), Is.True);
+                Assert.That(config.TrySaveControllerProfile(otherVariant, new([new("b")], [new(0, 5, otherAction)])), Is.True);
                 Assert.That(config.Save(), Is.True);
             }
 
@@ -207,13 +250,13 @@ public partial class BmsControllerBindingsTest
             using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
             {
                 var bms = new BmsControllerBindings(BmsLayoutVariant.Bme7K, config.GetControllerProfile(BmsLayoutVariant.Bme7K)!);
-                var pms = new BmsControllerBindings(BmsLayoutVariant.Pms9K, config.GetControllerProfile(BmsLayoutVariant.Pms9K)!);
+                var other = new BmsControllerBindings(otherVariant, config.GetControllerProfile(otherVariant)!);
                 bms.UpdateDevices([device(23, "a", "serial"), device(17, "b")]);
-                pms.UpdateDevices([device(17, "b"), device(23, "a", "serial")]);
+                other.UpdateDevices([device(17, "b"), device(23, "a", "serial")]);
                 Assert.That(bms.TranslateButton(button(23, 5, true)), Is.EqualTo((BmsAction.Scratch, true)));
                 Assert.That(bms.TranslateButton(button(17, 5, true)), Is.Null);
-                Assert.That(pms.TranslateButton(button(17, 5, true)), Is.EqualTo((BmsAction.PmsKey9, true)));
-                Assert.That(pms.TranslateButton(button(23, 5, true)), Is.Null);
+                Assert.That(other.TranslateButton(button(17, 5, true)), Is.EqualTo((otherAction, true)));
+                Assert.That(other.TranslateButton(button(23, 5, true)), Is.Null);
                 Assert.That(config.TrySaveControllerProfile(BmsLayoutVariant.Bme7K, null), Is.True);
                 Assert.That(config.Save(), Is.True);
             }
@@ -222,7 +265,7 @@ public partial class BmsControllerBindingsTest
             using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
             {
                 Assert.That(config.GetControllerProfile(BmsLayoutVariant.Bme7K), Is.Null);
-                Assert.That(config.GetControllerProfile(BmsLayoutVariant.Pms9K)!.Buttons, Is.EqualTo(new[] { new BmsControllerButtonBinding(0, 5, BmsAction.PmsKey9) }));
+                Assert.That(config.GetControllerProfile(otherVariant)!.Buttons, Is.EqualTo(new[] { new BmsControllerButtonBinding(0, 5, otherAction) }));
                 Assert.That(realm.Run(r => bindingRows(r.All<RealmKeyBinding>().ToArray())), Is.EquivalentTo(existing));
             }
         });
