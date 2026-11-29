@@ -17,6 +17,8 @@ internal enum BmsControllerEventKind
     Disconnected,
     Button,
     Axis,
+    AxisBaseline,
+    AxisBaselineMissing,
 }
 
 internal readonly record struct BmsControllerEvent(BmsControllerEventKind Kind, uint? DeviceId, ulong TimestampNanoseconds, byte Channel = 0, short Value = 0);
@@ -25,6 +27,7 @@ internal readonly record struct BmsControllerDevice(uint Id, string Model, strin
 
 internal sealed unsafe class BmsControllerCapture : IDisposable
 {
+    private const ulong nanoseconds_per_millisecond = 1_000_000;
     private const string harmony_id = "osu.Game.Rulesets.BmsRuleset.ControllerCapture";
     private static readonly Lock sessionGate = new();
     private static BmsControllerCapture? active;
@@ -36,6 +39,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
     private readonly Harmony harmony = new(harmony_id);
     private readonly Lock queueGate = new();
     private readonly Queue<BmsControllerEvent> events;
+    private readonly HashSet<(uint Device, byte Axis)> axisBaselines = [];
     private readonly int capacity;
     private bool stopped;
     private bool faulted;
@@ -129,6 +133,124 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
         }
     }
 
+    internal bool TryRequestAxisBaseline(uint device, byte axis)
+    {
+        lock (sessionGate)
+        {
+            if (!ReferenceEquals(active, this) || IsFaulted)
+                return false;
+
+            var request = (device, axis);
+            if (axisBaselines.Contains(request))
+                return true;
+            if (axisBaselines.Count == capacity)
+                return false;
+
+            if (axisBaselines.Count == 0)
+                window.Update += captureAxisBaselines;
+            axisBaselines.Add(request);
+            return true;
+        }
+    }
+
+    internal ulong GetMonotonicTimeNanoseconds() => sdl3 ? SDL_GetTicksNS() : Sdl2.SDL_GetTicks64() * nanoseconds_per_millisecond;
+
+    internal bool TryGetTimestamp(in BmsControllerEvent input, ulong through, out ulong timestamp)
+    {
+        timestamp = input.TimestampNanoseconds;
+        if (sdl3 || input.Kind is BmsControllerEventKind.AxisBaseline or BmsControllerEventKind.AxisBaselineMissing)
+            return timestamp <= through;
+
+        // SDL2's event timestamp wraps, but the clock sampled at the end of dispatch is 64-bit.
+        var now = through / nanoseconds_per_millisecond;
+        var age = unchecked((uint)now - (uint)(timestamp / nanoseconds_per_millisecond));
+        if (age > now || age > int.MaxValue)
+            return false;
+
+        timestamp = (now - age) * nanoseconds_per_millisecond;
+        return true;
+    }
+
+    private void captureAxisBaselines()
+    {
+        lock (sessionGate)
+        {
+            if (IsFaulted || !ReferenceEquals(active, this))
+            {
+                cancelAxisBaselines();
+                return;
+            }
+
+            try
+            {
+                if (sdl3)
+                    SDL_LockJoysticks();
+                else
+                    Sdl2.SDL_LockJoysticks();
+
+                try
+                {
+                    // Update runs after the window drains its dispatch batch. Check for fresh native
+                    // joystick events while producers are locked so the snapshot cannot overtake them.
+                    var pending = sdl3
+                        ? (bool)SDL_HasEvents((uint)SDL_EventType.SDL_EVENT_JOYSTICK_AXIS_MOTION, (uint)SDL_EventType.SDL_EVENT_JOYSTICK_REMOVED)
+                        : Sdl2.SDL_HasEvents(Sdl2.SDL_EventType.SDL_JOYAXISMOTION, Sdl2.SDL_EventType.SDL_JOYDEVICEREMOVED) == Sdl2.SDL_bool.SDL_TRUE;
+                    if (pending)
+                        return;
+
+                    lock (queueGate)
+                    {
+                        if (axisBaselines.Count > capacity - events.Count)
+                            return;
+
+                        var time = GetMonotonicTimeNanoseconds();
+                        foreach (var (device, axis) in axisBaselines)
+                        {
+                            var position = readAxisBaseline(device, axis);
+                            var kind = position.HasValue ? BmsControllerEventKind.AxisBaseline : BmsControllerEventKind.AxisBaselineMissing;
+                            events.Enqueue(new(kind, device, time, axis, position.GetValueOrDefault()));
+                        }
+                    }
+                }
+                finally
+                {
+                    if (sdl3)
+                        SDL_UnlockJoysticks();
+                    else
+                        Sdl2.SDL_UnlockJoysticks();
+                }
+            }
+            catch (Exception exception)
+            {
+                fail(exception);
+            }
+
+            cancelAxisBaselines();
+        }
+    }
+
+    private short? readAxisBaseline(uint device, byte axis)
+    {
+        if (sdl3)
+        {
+            var joystick = SDL_GetJoystickFromID((SDL_JoystickID)device);
+            short initial;
+            return joystick != null && SDL_JoystickConnected(joystick) && SDL_GetJoystickAxisInitialState(joystick, axis, &initial)
+                ? SDL_GetJoystickAxis(joystick, axis) : null;
+        }
+
+        var handle = Sdl2.SDL_JoystickFromInstanceID((int)device);
+        return handle != 0 && Sdl2.SDL_JoystickGetAttached(handle) == Sdl2.SDL_bool.SDL_TRUE
+            && Sdl2.SDL_JoystickGetAxisInitialState(handle, axis, out _) == Sdl2.SDL_bool.SDL_TRUE
+            ? Sdl2.SDL_JoystickGetAxis(handle, axis) : null;
+    }
+
+    private void cancelAxisBaselines()
+    {
+        axisBaselines.Clear();
+        window.Update -= captureAxisBaselines;
+    }
+
     public void Dispose()
     {
         lock (sessionGate)
@@ -140,6 +262,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
             lock (queueGate)
                 stopped = true;
 
+            cancelAxisBaselines();
             window.Exited -= Dispose;
             unpatch();
         }
@@ -226,11 +349,11 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
             // SDL2 uses an index for additions and a connection ID everywhere else.
             capture.enqueue(__0.type switch
             {
-                Sdl2.SDL_EventType.SDL_JOYDEVICEADDED => new(BmsControllerEventKind.Connected, capture.resolveSdl2DeviceIndex(__0.jdevice.which), __0.jdevice.timestamp * 1_000_000UL),
-                Sdl2.SDL_EventType.SDL_JOYDEVICEREMOVED => new(BmsControllerEventKind.Disconnected, (uint)__0.jdevice.which, __0.jdevice.timestamp * 1_000_000UL),
+                Sdl2.SDL_EventType.SDL_JOYDEVICEADDED => new(BmsControllerEventKind.Connected, capture.resolveSdl2DeviceIndex(__0.jdevice.which), __0.jdevice.timestamp * nanoseconds_per_millisecond),
+                Sdl2.SDL_EventType.SDL_JOYDEVICEREMOVED => new(BmsControllerEventKind.Disconnected, (uint)__0.jdevice.which, __0.jdevice.timestamp * nanoseconds_per_millisecond),
                 Sdl2.SDL_EventType.SDL_JOYBUTTONDOWN or Sdl2.SDL_EventType.SDL_JOYBUTTONUP
-                    => new(BmsControllerEventKind.Button, (uint)__0.jbutton.which, __0.jbutton.timestamp * 1_000_000UL, __0.jbutton.button, __0.jbutton.state),
-                Sdl2.SDL_EventType.SDL_JOYAXISMOTION => new(BmsControllerEventKind.Axis, (uint)__0.jaxis.which, __0.jaxis.timestamp * 1_000_000UL, __0.jaxis.axis, __0.jaxis.axisValue),
+                    => new(BmsControllerEventKind.Button, (uint)__0.jbutton.which, __0.jbutton.timestamp * nanoseconds_per_millisecond, __0.jbutton.button, __0.jbutton.state),
+                Sdl2.SDL_EventType.SDL_JOYAXISMOTION => new(BmsControllerEventKind.Axis, (uint)__0.jaxis.which, __0.jaxis.timestamp * nanoseconds_per_millisecond, __0.jaxis.axis, __0.jaxis.axisValue),
                 _ => null,
             });
         }

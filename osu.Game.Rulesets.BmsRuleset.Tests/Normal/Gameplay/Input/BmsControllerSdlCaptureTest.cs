@@ -386,6 +386,185 @@ public unsafe class BmsControllerSdlCaptureTest
         Assert.That(read(restarted).Select(input => (input.Kind, input.Value)), Is.EqualTo(new[] { (BmsControllerEventKind.Button, (short)0) }));
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public void TestAxisBaselineWaitsForNativeDispatchAndRetainsTheFirstLaterSample(bool sdl3)
+    {
+        using var client = new FrameworkWindow(sdl3);
+        using var capture = startCapture(client);
+        var id = sdl3 ? (uint)client.AttachJoystick(gamepad: false) : (uint)client.AttachSdl2Joystick();
+        client.QueueAxis(id, 0, 1000);
+        Assert.That(capture.TryRequestAxisBaseline(id, 0), Is.True);
+        Assert.That(capture.TryRequestAxisBaseline(id, 0), Is.True);
+
+        // The handle has advanced, but the queue can still contain the earlier zero and the move to 1000.
+        client.RaiseUpdate();
+        Assert.That(read(capture).Select(input => input.Kind), Is.EqualTo(new[] { BmsControllerEventKind.Connected }));
+
+        client.Poll();
+        var beforeArming = read(capture);
+        Assert.That(beforeArming.Select(input => (input.Kind, input.Value)), Is.EqualTo(new[]
+        {
+            (BmsControllerEventKind.Axis, (short)0),
+            (BmsControllerEventKind.Axis, (short)1000),
+            (BmsControllerEventKind.AxisBaseline, (short)1000),
+        }));
+
+        var processor = new BmsAnalogScratchProcessor(65536, 144, 0, BmsAction.Scratch);
+        var transitions = new List<BmsScratchTransition>();
+        var baseline = beforeArming[^1];
+        processor.Reset(baseline.TimestampNanoseconds, baseline.Value, transitions);
+        client.QueueAxis(id, 0, 1207);
+        client.Poll();
+
+        var movement = read(capture).Single();
+        Assert.That(movement.Value - baseline.Value, Is.EqualTo(207));
+        Assert.That(capture.TryGetTimestamp(movement, capture.GetMonotonicTimeNanoseconds(), out var timestamp), Is.True);
+        processor.Sample(timestamp, movement.Value, transitions);
+        Assert.That(transitions, Is.EqualTo(new[] { new BmsScratchTransition(timestamp, BmsAction.Scratch, true) }));
+    }
+
+    [Test]
+    public void TestUnavailableAxisBaselineUsesTheFirstActualPositionWithoutActivation()
+    {
+        using var client = new FrameworkWindow();
+        using var capture = startCapture(client);
+        var device = client.AttachJoystick(gamepad: false);
+        client.DetachJoystick(device);
+        read(capture);
+
+        Assert.That(capture.TryRequestAxisBaseline((uint)device, 0), Is.True);
+        client.Poll();
+        var baseline = read(capture).Single();
+        Assert.That(baseline.Kind, Is.EqualTo(BmsControllerEventKind.AxisBaselineMissing));
+
+        var processor = new BmsAnalogScratchProcessor(65536, 144, 0, BmsAction.Scratch);
+        var transitions = new List<BmsScratchTransition>();
+        processor.Reset(baseline.TimestampNanoseconds, null, transitions);
+        var replacement = client.AttachJoystick(gamepad: false);
+        client.SetAxis(replacement, 0, 1000);
+        var samples = read(capture).Where(input => input.Kind == BmsControllerEventKind.Axis).ToArray();
+        processor.Sample(samples[0].TimestampNanoseconds, samples[0].Value, transitions);
+        Assert.That(transitions, Is.Empty);
+        processor.Sample(samples[1].TimestampNanoseconds, samples[1].Value, transitions);
+        Assert.That(transitions, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void TestQueueOverflowAllowsBothDisksToRearmAfterTheStalePrefix()
+    {
+        using var client = new FrameworkWindow();
+        using var capture = startCapture(client, capacity: 4);
+        var device = (uint)client.AttachJoystick(gamepad: false);
+        read(capture);
+        client.QueueAxis(device, 0, 1000);
+        client.QueueAxis(device, 1, 3000);
+        client.Poll();
+        read(capture);
+
+        var left = new BmsAnalogScratchProcessor(65536, 144, 0, BmsAction.Scratch);
+        var right = new BmsAnalogScratchProcessor(65536, 144, 0, BmsAction.P2Scratch);
+        var transitions = new List<BmsScratchTransition>();
+        left.Reset(0, 999, transitions);
+        right.Reset(0, 2999, transitions);
+        left.Sample(1, 1000, transitions);
+        right.Sample(1, 3000, transitions);
+
+        for (var value = 1001; value <= 1006; value++)
+        {
+            client.QueueAxis(device, 0, (short)value);
+            client.Poll();
+        }
+
+        Assert.That(capture.DroppedCaptureEvents, Is.EqualTo(2));
+        left.Reset(2, null, transitions);
+        right.Reset(2, null, transitions);
+        Assert.That(transitions.Skip(2), Is.EqualTo(new[]
+        {
+            new BmsScratchTransition(2, BmsAction.Scratch, false),
+            new BmsScratchTransition(2, BmsAction.P2Scratch, false),
+        }));
+
+        Assert.That(capture.TryRequestAxisBaseline(device, 0), Is.True);
+        Assert.That(capture.TryRequestAxisBaseline(device, 1), Is.True);
+        client.Poll();
+        Assert.That(read(capture).Select(input => input.Value), Is.EqualTo(new short[] { 1001, 1002, 1003, 1004 }));
+        Assert.That(capture.DroppedCaptureEvents, Is.EqualTo(2));
+        client.Poll();
+
+        var baselines = read(capture);
+        Assert.That(baselines.Select(input => (input.Kind, input.Channel, input.Value)), Is.EquivalentTo(new[]
+        {
+            (BmsControllerEventKind.AxisBaseline, (byte)0, (short)1006),
+            (BmsControllerEventKind.AxisBaseline, (byte)1, (short)3000),
+        }));
+        left.Reset(3, baselines.Single(input => input.Channel == 0).Value, transitions);
+        right.Reset(3, baselines.Single(input => input.Channel == 1).Value, transitions);
+        Assert.That(transitions, Has.Count.EqualTo(4));
+        left.Sample(4, 1007, transitions);
+        Assert.That(transitions.Skip(4), Is.EqualTo(new[] { new BmsScratchTransition(4, BmsAction.Scratch, true) }));
+    }
+
+    [Test]
+    public void TestSdl2DispatchPreservesNativeTimestampWrapAndEqualTimestampOrder()
+    {
+        using var client = new FrameworkWindow(sdl3: false);
+        var device = client.AttachSdl2Joystick();
+        using var capture = startCapture(client);
+
+        Sdl2.SDL_Event[] events =
+        [
+            axis(1100, 0xfffffff0),
+            axis(1200, 0x00000010),
+            axis(1300, 0x00000010),
+        ];
+
+        fixed (Sdl2.SDL_Event* buffer = events)
+        {
+            Assert.That(Sdl2.SDL_PeepEvents(buffer, events.Length, Sdl2.SDL_eventaction.SDL_ADDEVENT,
+                Sdl2.SDL_EventType.SDL_FIRSTEVENT, Sdl2.SDL_EventType.SDL_LASTEVENT), Is.EqualTo(3));
+        }
+        client.Poll();
+
+        var trace = read(capture);
+        Assert.That(trace.Select(input => input.Value), Is.EqualTo(new short[] { 1100, 1200, 1300 }));
+        Assert.That(trace.Select(input => input.TimestampNanoseconds), Is.EqualTo(
+            new[] { 0xfffffff0UL * 1_000_000, 16UL * 1_000_000, 16UL * 1_000_000 }));
+        const ulong postWrap = 0x1_00000010UL * 1_000_000;
+        var extended = trace.Select(input =>
+        {
+            Assert.That(capture.TryGetTimestamp(input, postWrap, out var timestamp), Is.True);
+            return timestamp;
+        }).ToArray();
+        Assert.That(extended, Is.EqualTo(new[] { 0xfffffff0UL * 1_000_000, postWrap, postWrap }));
+        Assert.That(extended[1] - extended[0], Is.EqualTo(32_000_000));
+        Assert.That(capture.TryGetTimestamp(trace[1] with { TimestampNanoseconds = 17_000_000 }, postWrap, out _), Is.False);
+
+        var processor = new BmsAnalogScratchProcessor(65536, 144, 0, BmsAction.Scratch);
+        var transitions = new List<BmsScratchTransition>();
+        processor.Reset(extended[0], 1000, transitions);
+        for (var i = 0; i < trace.Count; i++)
+            processor.Sample(extended[i], trace[i].Value, transitions);
+        processor.Advance(postWrap + 60_000_000, transitions);
+        Assert.That(transitions, Is.EqualTo(new[]
+        {
+            new BmsScratchTransition(extended[0], BmsAction.Scratch, true),
+            new BmsScratchTransition(postWrap + 60_000_000, BmsAction.Scratch, false),
+        }));
+
+        Sdl2.SDL_Event axis(short value, uint timestamp) => new()
+        {
+            jaxis = new Sdl2.SDL_JoyAxisEvent
+            {
+                type = Sdl2.SDL_EventType.SDL_JOYAXISMOTION,
+                which = device,
+                axis = 0,
+                axisValue = value,
+                timestamp = timestamp,
+            },
+        };
+    }
+
     private static BmsControllerCapture startCapture(FrameworkWindow client, int capacity = 4096)
     {
         var capture = BmsControllerCapture.TryStart(client.Window, capacity);
@@ -426,6 +605,7 @@ public unsafe class BmsControllerSdlCaptureTest
         private readonly JoystickHandler standardHandler = new();
         private readonly IWindow window;
         private readonly MethodInfo poll;
+        private readonly FieldInfo update;
         private readonly List<SDL_JoystickID> connected = [];
         private readonly List<int> connectedSdl2 = [];
         private readonly bool sdl3;
@@ -438,6 +618,7 @@ public unsafe class BmsControllerSdlCaptureTest
             var type = typeof(IWindow).Assembly.GetType($"osu.Framework.Platform.{backend}.{backend}DesktopWindow", throwOnError: true)!;
             window = (IWindow)Activator.CreateInstance(type, GraphicsSurfaceType.OpenGL, nameof(BmsControllerSdlCaptureTest))!;
             poll = type.BaseType!.GetMethod("pollSDLEvents", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            update = type.BaseType!.GetField(nameof(IWindow.Update), BindingFlags.Instance | BindingFlags.NonPublic)!;
 
             typeof(GameHost).GetProperty(nameof(GameHost.Window))!.SetValue(host, window);
             Assert.That(standardHandler.Initialize(host), Is.True);
@@ -454,7 +635,13 @@ public unsafe class BmsControllerSdlCaptureTest
 
         public IWindow Window => window;
 
-        public void Poll() => poll.Invoke(window, null);
+        public void Poll()
+        {
+            poll.Invoke(window, null);
+            RaiseUpdate();
+        }
+
+        public void RaiseUpdate() => (update.GetValue(window) as Action)?.Invoke();
 
         public SDL_JoystickID AttachJoystick(bool gamepad = true)
         {
@@ -501,6 +688,20 @@ public unsafe class BmsControllerSdlCaptureTest
             Assert.That(Sdl2.SDL_JoystickDetachVirtual(index), Is.Zero, Sdl2.SDL_GetError());
             connectedSdl2.Remove(id);
             Poll();
+        }
+
+        public void QueueAxis(uint device, int axis, short value)
+        {
+            if (sdl3)
+            {
+                Assert.That((bool)SDL_SetJoystickVirtualAxis(SDL_GetJoystickFromID((SDL_JoystickID)device), axis, value), Is.True, SDL_GetError());
+                SDL_UpdateJoysticks();
+            }
+            else
+            {
+                Assert.That(Sdl2.SDL_JoystickSetVirtualAxis(Sdl2.SDL_JoystickFromInstanceID((int)device), axis, value), Is.Zero, Sdl2.SDL_GetError());
+                Sdl2.SDL_JoystickUpdate();
+            }
         }
 
         public void SetAxis(SDL_JoystickID id, int axis, short value)
