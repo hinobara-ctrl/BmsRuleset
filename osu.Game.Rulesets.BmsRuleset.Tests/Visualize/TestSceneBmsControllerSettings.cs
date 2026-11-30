@@ -105,6 +105,7 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
         BmsControllerVariantSettings seven = null!;
         BmsRulesetConfigManager config = null!;
         Guid setupId = default;
+        BmsControllerSlot slot = default;
         uint selected = 0;
         uint other = 0;
 
@@ -120,7 +121,7 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
             config = (BmsRulesetConfigManager)Game.Dependencies.Get<IRulesetConfigCache>().GetConfigFor(new BmsRuleset())!;
             using var capture = BmsControllerCapture.TryStart(virtualWindow.Window)!;
             var pad = capture.SnapshotDevices().Single(device => device.Id == selected);
-            var slot = new BmsControllerSlot(Guid.NewGuid(), Guid.NewGuid());
+            slot = new BmsControllerSlot(Guid.NewGuid(), Guid.NewGuid());
             setupId = Guid.NewGuid();
             Assert.That(config.TryUpdateControllerProfiles(_ => new(new()
             {
@@ -208,6 +209,24 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
             Assert.That(config.GetControllerProfiles()!.Setups.Single(setup => setup.Id == setupId).Scratch,
                 Is.EqualTo(new[] { new BmsControllerScratchBinding(0, 0, BmsAction.Scratch) }));
         });
+        AddUntilStep("both analog directions and their clear controls explain the shared assignment", () =>
+            seven.ChildrenOfType<SettingsButtonV2>().Count(control => control.TooltipText.ToString() ==
+                "Scratch and Reverse Scratch share this analog axis. Assigning or clearing either direction changes both.") == 4);
+        AddStep("choose Unassigned for the previously configured 7K layout", () =>
+            seven.ChildrenOfType<SettingsDropdown<BmsControllerSlot>>().Single().Current.Value = default);
+        AddAssert("7K stores an explicit disable while preserving its binding and calibration", () =>
+        {
+            var profiles = config.GetControllerProfiles()!;
+            Assert.That(profiles.Selected.TryGetValue(BmsLayoutVariant.Bme7K, out var selectedId), Is.True);
+            Assert.That(selectedId, Is.EqualTo(Guid.Empty));
+            Assert.That(profiles.Setups.Single().Buttons, Has.Length.EqualTo(2));
+            Assert.That(profiles.Setups.Single().Scratch.Single().Action, Is.EqualTo(BmsAction.Scratch));
+            Assert.That(profiles.GetFirmware(slot).Disks.Single().UnitsPerTurn, Is.EqualTo(65536));
+            return true;
+        });
+        AddStep("restore the same physical profile", () =>
+            seven.ChildrenOfType<SettingsDropdown<BmsControllerSlot>>().Single().Current.Value = slot);
+        AddAssert("the original setup is selected again", () => config.GetControllerProfiles()!.Selected[BmsLayoutVariant.Bme7K] == setupId);
         AddStep("restore the conventional layout and keep the controller assignment", () =>
         {
             panel.Show();
@@ -232,6 +251,70 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
         SettingsButtonV2? bindingButton(osu.Framework.Localisation.LocalisableString action) =>
             seven.ChildrenOfType<SettingsButtonV2>().FirstOrDefault(button =>
                 button.Text.ToString() == BmsStrings.ControllerActionBinding(action, BmsStrings.ControllerUnassigned).ToString());
+    }
+
+    [TestCase(BmsLayoutVariant.Bms5KDouble, BmsAction.Key1, BmsAction.P2Key1)]
+    [TestCase(BmsLayoutVariant.Bme7KDouble, BmsAction.Key1, BmsAction.P2Key1)]
+    [TestCase(BmsLayoutVariant.Pms9KDouble, BmsAction.PmsKey1, BmsAction.P2PmsKey1)]
+    public void DoublePlaySelectorsKeepTheirOwnSideAndRestoreHistoricalCompositions(BmsLayoutVariant variant, BmsAction p1Action, BmsAction p2Action)
+    {
+        KeyBindingPanel panel = null!;
+        BmsRulesetConfigManager config = null!;
+        BmsControllerVariantSettings controls = null!;
+        var a = new BmsControllerSlot(Guid.NewGuid(), Guid.NewGuid());
+        var b = new BmsControllerSlot(Guid.NewGuid(), Guid.NewGuid());
+        var separate = new BmsControllerSetup(Guid.NewGuid(), variant, [a, b], [new(0, 2, p1Action), new(1, 3, p2Action)], []);
+        var shared = new BmsControllerSetup(Guid.NewGuid(), variant, [b], [new(0, 4, p1Action), new(0, 5, p2Action)], []);
+        AddUntilStep("native settings are loaded", () => Game.Settings.IsLoaded);
+        AddStep("open the native panel with both historical compositions", () =>
+        {
+            config = (BmsRulesetConfigManager)Game.Dependencies.Get<IRulesetConfigCache>().GetConfigFor(new BmsRuleset())!;
+            Assert.That(config.TryUpdateControllerProfiles(_ => new(new()
+            {
+                [a.ControllerId] = new("a", new() { [a.FirmwareId] = new(new("a"), []) }),
+                [b.ControllerId] = new("b", new() { [b.FirmwareId] = new(new("b"), []) }),
+            }, [separate, shared], new() { [variant] = separate.Id })), Is.True);
+            Game.Settings.Show();
+            panel = Game.Settings.ChildrenOfType<KeyBindingPanel>().Single();
+            panel.Show();
+        });
+        AddUntilStep("controller binding group exists", () => panel.ChildrenOfType<BmsControllerSettingsIntegration.BindingGroup>()
+            .Any(group => group.FilterTerms.Single().ToString() == "Controller"));
+        AddStep("show the DP variant in Controller", () =>
+        {
+            var group = panel.ChildrenOfType<BmsControllerSettingsIntegration.BindingGroup>().Single(candidate => candidate.FilterTerms.Single().ToString() == "Controller");
+            ((SettingsButtonV2)group.Children[0]).Action();
+            controls = group.Body.Children.OfType<BmsControllerVariantSettings>()
+                .ElementAt(Array.IndexOf(BmsKeyBindingConfiguration.AvailableVariants.ToArray(), (int)variant));
+            panel.SectionsContainer.ScrollTo(controls);
+        });
+        AddUntilStep("the side selectors show different profiles", () => sides().SequenceEqual(new[] { a, b }));
+        AddStep("unassign P1", () => select(0, default));
+        AddUntilStep("P2 stays displayed on the right with its original button", () => sides().SequenceEqual(new[] { default, b })
+            && chosen().Player == 2 && chosen().Buttons.SequenceEqual(new[] { new BmsControllerButtonBinding(0, 3, p2Action) }));
+        AddStep("restore P1", () => select(0, a));
+        AddUntilStep("the two-device setup is recovered", () => sides().SequenceEqual(new[] { a, b }) && chosen().Id == separate.Id);
+        AddStep("unassign P2", () => select(1, default));
+        AddUntilStep("P1 stays displayed on the left with its original button", () => sides().SequenceEqual(new[] { a, default })
+            && chosen().Player == 1 && chosen().Buttons.SequenceEqual(new[] { new BmsControllerButtonBinding(0, 2, p1Action) }));
+        AddStep("unassign the remaining side", () => select(0, default));
+        AddUntilStep("both sides are unassigned and the historical setups remain", () => sides().SequenceEqual(new BmsControllerSlot[2])
+            && config.GetControllerProfiles()!.Selected[variant] == Guid.Empty
+            && new[] { separate.Id, shared.Id }.All(id => config.GetControllerProfiles()!.Setups.Any(setup => setup.Id == id)));
+        AddStep("select profile B on P2 again", () => select(1, b));
+        AddUntilStep("only P2 is assigned again", () => sides().SequenceEqual(new[] { default, b }) && chosen().Player == 2);
+        AddStep("select the same physical profile on P1", () => select(0, b));
+        AddUntilStep("one physical device covers both sides with its original two buttons", () => sides().SequenceEqual(new[] { b, b })
+            && chosen().Id == shared.Id && chosen().Buttons.SequenceEqual(shared.Buttons));
+        AddStep("close the panels", () => { panel.Hide(); Game.Settings.Hide(); });
+
+        BmsControllerSlot[] sides() => controls.ChildrenOfType<SettingsDropdown<BmsControllerSlot>>().Select(choice => choice.Current.Value).ToArray();
+        void select(int side, BmsControllerSlot slot) => controls.ChildrenOfType<SettingsDropdown<BmsControllerSlot>>().ElementAt(side).Current.Value = slot;
+        BmsControllerSetup chosen()
+        {
+            var profiles = config.GetControllerProfiles()!;
+            return profiles.Setups.Single(setup => setup.Id == profiles.Selected[variant]);
+        }
     }
 
     [Test]
@@ -338,6 +421,18 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
             var disks = config.GetControllerProfiles()!.GetFirmware(bms).Disks;
             return disks[0].Period == 65536 && disks[0].UnitsPerTurn == 65536
                 && disks[1].Period == 256 && disks[1].UnitsPerTurn == 640;
+        });
+        AddStep("attempt to give both analog disks the first axis", () =>
+            device.ChildrenOfType<SettingsDropdown<int>>().Last().Current.Value = 0);
+        AddAssert("a rejected edit restores the previous axis and displays feedback", () =>
+        {
+            var disks = config.GetControllerProfiles()!.GetFirmware(bms).Disks;
+            Assert.That(disks[0].Axis, Is.Zero);
+            Assert.That(disks[1].Axis, Is.EqualTo(1));
+            Assert.That(disks[1].UnitsPerTurn, Is.EqualTo(640));
+            Assert.That(device.ChildrenOfType<SettingsDropdown<int>>().Last().Current.Value, Is.EqualTo(1));
+            return device.ChildrenOfType<osu.Game.Graphics.Sprites.OsuSpriteText>().Any(control =>
+                control.Text.ToString() == "Controller settings could not be saved.");
         });
         AddStep("select PMS", () => device.ChildrenOfType<SettingsDropdown<BmsControllerSlot>>().Single().Current.Value = pms);
         AddAssert("PMS shows no scratch controls", () => !device.ChildrenOfType<SettingsDropdown<BmsControllerScratchKind>>().Any()

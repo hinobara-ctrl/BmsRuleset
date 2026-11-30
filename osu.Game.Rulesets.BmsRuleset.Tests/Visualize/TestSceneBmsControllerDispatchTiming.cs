@@ -288,6 +288,163 @@ public partial class TestSceneBmsControllerDispatchTiming : BmsPlayerTestScene
         });
     }
 
+    [Test]
+    public void ExplicitlyUnassigned7KStopsNativeInputButMissingSelectionRecoversTheSameSetup()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Ignore("The SDL fixture uses Windows native window binaries.");
+
+        AddStep("load 7K gameplay", () => { longNoteMode = null; mineAtCheckpoint = false; layout = BmsLayoutVariant.Bme7K; LoadPlayer(); });
+        AddUntilStep("game ready", () => Player.IsLoaded && Player.LoadedBeatmapSuccessfully && Player.Alpha == 1);
+        AddStep("toggle stored selection with the physical device still present", () =>
+        {
+            using var window = new BmsControllerSdlCaptureTest.FrameworkWindow();
+            var id = window.AttachJoystick(false);
+            using var settings = virtualProfiles(window, id, BmsLayoutVariant.Bme7K, [new(0, 0, BmsAction.Key1)], []);
+            void select(Guid? value)
+            {
+                Assert.That(settings.TryUpdateControllerProfiles(profiles =>
+                {
+                    if (value is { } selection)
+                        profiles.Selected[BmsLayoutVariant.Bme7K] = selection;
+                    else
+                        profiles.Selected.Remove(BmsLayoutVariant.Bme7K);
+                    return profiles;
+                }), Is.True);
+                input.MaintainControllers(window.Window, settings, true);
+                input.UpdateSubTree();
+            }
+            void button(bool press)
+            {
+                window.SetButton(id, 0, press);
+                input.UpdateSubTree();
+            }
+
+            try
+            {
+                var original = settings.GetControllerProfiles()!.Setups.Single().Id;
+                select(null);
+                button(true);
+                Assert.That(input.KeyBindingContainer.PressedActions, Is.EqualTo(new[] { BmsAction.Key1 }));
+                select(Guid.Empty);
+                Assert.That(input.KeyBindingContainer.PressedActions, Is.Empty, "Unassigning releases the held action");
+                button(false);
+                button(true);
+                Assert.That(input.KeyBindingContainer.PressedActions, Is.Empty, "The sole historical setup must stay disabled");
+                button(false);
+                select(original);
+                button(true);
+                Assert.That(input.KeyBindingContainer.PressedActions, Is.EqualTo(new[] { BmsAction.Key1 }));
+                button(false);
+                Assert.That(input.KeyBindingContainer.PressedActions, Is.Empty);
+            }
+            finally
+            {
+                input.StopControllers();
+            }
+        });
+    }
+
+    [TestCase(BmsLayoutVariant.Bms5KDouble, Key.Z, BmsAction.Key1, BmsAction.P2Key1)]
+    [TestCase(BmsLayoutVariant.Bme7KDouble, Key.Z, BmsAction.Key1, BmsAction.P2Key1)]
+    [TestCase(BmsLayoutVariant.Pms9KDouble, Key.A, BmsAction.PmsKey1, BmsAction.P2PmsKey1)]
+    public void DoublePlayKeepsKeyboardAndNativeSidesIndependentAcrossReconnection(BmsLayoutVariant variant, Key leftKey, BmsAction left, BmsAction right)
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Ignore("The SDL fixture uses Windows native window binaries.");
+
+        AddStep("load DP gameplay", () => { longNoteMode = null; mineAtCheckpoint = false; layout = variant; LoadPlayer(); });
+        AddUntilStep("game ready", () => Player.IsLoaded && Player.LoadedBeatmapSuccessfully && Player.Alpha == 1);
+        AddStep("mix both input sources and disconnect the active side while it is held", () =>
+        {
+            using var window = new BmsControllerSdlCaptureTest.FrameworkWindow();
+            var leftId = window.AttachJoystick(false, 18);
+            var rightId = window.AttachJoystick(false, 24);
+            using var config = new BmsRulesetConfigManager(null, new BmsRuleset().RulesetInfo);
+            var leftSlot = new BmsControllerSlot(Guid.NewGuid(), Guid.NewGuid());
+            var rightSlot = new BmsControllerSlot(Guid.NewGuid(), Guid.NewGuid());
+            BmsControllerDevice[] devices;
+            using (var probe = BmsControllerCapture.TryStart(window.Window))
+                devices = probe!.SnapshotDevices();
+            var onlyRight = new BmsControllerSetup(Guid.NewGuid(), variant, [rightSlot], [new(0, 0, right)], [], 2);
+            var onlyLeft = new BmsControllerSetup(Guid.NewGuid(), variant, [leftSlot], [new(0, 0, left)], [], 1);
+            var historical = new BmsControllerSetup(Guid.NewGuid(), variant, [leftSlot], [new(0, 0, left), new(0, 1, right)], []);
+            BmsPhysicalController controller(BmsControllerSlot slot, SDL_JoystickID id, int buttons) =>
+                new(null, new() { [slot.FirmwareId] = new(new(devices.Single(device => device.Id == (uint)id).Model, Buttons: buttons), []) });
+            Assert.That(config.TryUpdateControllerProfiles(_ => new(new()
+            {
+                [leftSlot.ControllerId] = controller(leftSlot, leftId, 18),
+                [rightSlot.ControllerId] = controller(rightSlot, rightId, 24),
+            }, [onlyRight, onlyLeft, historical], new() { [variant] = onlyRight.Id })), Is.True);
+            config.SetValue(BmsRulesetSetting.ControllerSupportEnabled, true);
+            var parent = input.FindClosestParent<InputManager>()!;
+            void key(Key button, bool press)
+            {
+                parent.CurrentState.Keyboard.Keys.SetPressed(button, press);
+                new KeyboardKeyInput(button, press).Apply(input.CurrentState, input);
+            }
+            void expect(params BmsAction[] actions) => Assert.That(input.KeyBindingContainer.PressedActions, Is.EquivalentTo(actions));
+            void select(Guid id)
+            {
+                Assert.That(config.TryUpdateControllerProfiles(profiles =>
+                {
+                    profiles.Selected[variant] = id;
+                    return profiles;
+                }), Is.True);
+                input.MaintainControllers(window.Window, config, true);
+                input.UpdateSubTree();
+            }
+
+            try
+            {
+                input.MaintainControllers(window.Window, config, true);
+                input.UpdateSubTree();
+                window.SetButton(leftId, 0, true);
+                input.UpdateSubTree();
+                expect();
+                key(leftKey, true);
+                window.SetButton(rightId, 0, true);
+                input.UpdateSubTree();
+                expect(left, right);
+                window.DetachJoystick(rightId);
+                input.UpdateSubTree();
+                expect(left);
+                key(leftKey, false);
+                window.SetButton(leftId, 0, false);
+                window.SetButton(leftId, 0, true);
+                window.SetButton(leftId, 1, true);
+                input.UpdateSubTree();
+                expect();
+                var replacement = window.AttachJoystick(false, 24);
+                Assert.That(replacement, Is.Not.EqualTo(rightId));
+                window.SetButton(replacement, 0, true);
+                input.UpdateSubTree();
+                expect(right);
+                window.SetButton(leftId, 0, false);
+                window.SetButton(leftId, 1, false);
+                select(onlyLeft.Id);
+                expect();
+                key(Key.Keypad1, true);
+                window.SetButton(leftId, 0, true);
+                input.UpdateSubTree();
+                expect(left, right);
+                select(Guid.Empty);
+                expect(right);
+                key(Key.Keypad1, false);
+                window.SetButton(leftId, 0, false);
+                window.SetButton(leftId, 0, true);
+                window.SetButton(replacement, 0, false);
+                window.SetButton(replacement, 0, true);
+                input.UpdateSubTree();
+                expect();
+            }
+            finally
+            {
+                input.StopControllers();
+            }
+        });
+    }
+
     [TestCase(1.0)]
     [TestCase(1.5)]
     public void VirtualDoublePlayPreservesInterleavedDeadlineAndButtonTimes(double rate)

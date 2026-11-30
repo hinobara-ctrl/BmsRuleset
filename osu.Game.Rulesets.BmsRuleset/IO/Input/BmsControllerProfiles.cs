@@ -27,7 +27,21 @@ internal sealed record BmsPhysicalController(string? Name, Dictionary<Guid, BmsC
 internal readonly record struct BmsControllerSlot(Guid ControllerId, Guid FirmwareId);
 internal readonly record struct BmsControllerScratchBinding(int DeviceSlot, int Disk, BmsAction Action);
 internal sealed record BmsControllerSetup(Guid Id, BmsLayoutVariant Variant, BmsControllerSlot[] Devices,
-                                         BmsControllerButtonBinding[] Buttons, BmsControllerScratchBinding[] Scratch);
+                                         BmsControllerButtonBinding[] Buttons, BmsControllerScratchBinding[] Scratch, int? Player = null)
+{
+    internal static bool IsDoublePlay(BmsLayoutVariant variant) =>
+        variant is BmsLayoutVariant.Bms5KDouble or BmsLayoutVariant.Bme7KDouble or BmsLayoutVariant.Pms9KDouble;
+
+    internal BmsControllerSlot DeviceForPlayer(int player) => Devices.Length == 0 || (Player.HasValue && Player != player)
+        ? default : Devices[player == 2 ? Devices.Length - 1 : 0];
+
+    internal int? PlayerFor(BmsAction action) =>
+        IsDoublePlay(Variant) && BmsKeyBindingConfiguration.ActionToColumn(action, Variant) is { } column
+            ? column < BmsLayout.GetTotalColumns(Variant) / 2 ? 1 : 2
+            : null;
+
+    internal bool AllowsAction(BmsAction action) => !Player.HasValue || PlayerFor(action) is not { } side || side == Player;
+}
 
 internal sealed record BmsControllerProfiles(Dictionary<Guid, BmsPhysicalController> Controllers, BmsControllerSetup[] Setups,
                                              Dictionary<BmsLayoutVariant, Guid> Selected)
@@ -42,6 +56,10 @@ internal sealed record BmsControllerProfiles(Dictionary<Guid, BmsPhysicalControl
     internal BmsControllerProfile GetBindings(BmsControllerSetup setup) =>
         new(setup.Devices.Select(slot => GetFirmware(slot).Identity).ToArray(), setup.Buttons);
 
+    // The absent key keeps automatic recovery for legacy profiles.
+    internal bool IsExplicitlyUnassigned(BmsLayoutVariant variant) =>
+        Selected.TryGetValue(variant, out var selected) && selected == Guid.Empty;
+
     internal BmsControllerProfiles ResetBindings(Guid setupId) =>
         this with { Setups = Setups.Select(setup => setup.Id == setupId ? setup with { Buttons = [], Scratch = [] } : setup).ToArray() };
 
@@ -52,19 +70,24 @@ internal sealed record BmsControllerProfiles(Dictionary<Guid, BmsPhysicalControl
                 && disks.Where(disk => disk.Kind == BmsControllerScratchKind.Analog && disk.Axis.HasValue).Select(disk => disk.Axis).Distinct().Count()
                     == disks.Count(disk => disk.Kind == BmsControllerScratchKind.Analog && disk.Axis.HasValue)))
         && Setups.All(setup => setup != null && setup.Id != Guid.Empty && setup.Devices != null && setup.Scratch != null
+            && (setup.Player == null || (setup.Player is 1 or 2 && BmsControllerSetup.IsDoublePlay(setup.Variant) && setup.Devices.Length == 1))
             && setup.Devices.Select(slot => slot.ControllerId).Distinct().Count() == setup.Devices.Length
             && setup.Devices.All(slot => Controllers.TryGetValue(slot.ControllerId, out var controller) && controller.Firmware.ContainsKey(slot.FirmwareId))
             && GetBindings(setup).IsValidFor(setup.Variant)
+            && setup.Buttons.All(binding => setup.AllowsAction(binding.Action))
             && setup.Scratch.All(binding => isValidScratch(setup, binding))
             && setup.Scratch.DistinctBy(binding => (binding.DeviceSlot, binding.Disk)).Count() == setup.Scratch.Length
             && setup.Scratch.DistinctBy(binding => binding.Action).Count() == setup.Scratch.Length)
         && Setups.DistinctBy(setup => setup.Id).Count() == Setups.Length
-        && Selected.All(selection => Setups.Any(setup => setup.Variant == selection.Key && setup.Id == selection.Value));
+        && Selected.All(selection => selection.Value == Guid.Empty
+            ? BmsKeyBindingConfiguration.AvailableVariants.Contains((int)selection.Key)
+            : Setups.Any(setup => setup.Variant == selection.Key && setup.Id == selection.Value));
 
     private bool isValidScratch(BmsControllerSetup setup, BmsControllerScratchBinding binding) =>
         binding.DeviceSlot >= 0 && binding.DeviceSlot < setup.Devices.Length && binding.Disk >= 0
         && GetFirmware(setup.Devices[binding.DeviceSlot]).Disks is { } disks && binding.Disk < disks.Length
         && disks[binding.Disk].Kind == BmsControllerScratchKind.Analog
+        && setup.AllowsAction(binding.Action)
         && BmsKeyBindingConfiguration.ReverseScratchAction(binding.Action).HasValue
         && BmsKeyBindingConfiguration.ActionToColumn(binding.Action, setup.Variant).HasValue;
 

@@ -52,6 +52,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
     private long droppedEvents;
     private int dispatchedCount;
     private ulong dispatchTime;
+    private ulong closedDispatchTime;
 
     private BmsControllerCapture(IWindow window, bool sdl3, MethodInfo target, int capacity, Func<int, uint?>? resolveSdl2DeviceIndex)
     {
@@ -212,11 +213,12 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
         }
     }
 
-    internal ulong ReadDispatch(List<BmsControllerEvent> batch, out long dropped)
+    internal ulong ReadDispatch(List<BmsControllerEvent> batch, out long dropped, out ulong closedThrough)
     {
         lock (queueGate)
         {
             dropped = droppedEvents;
+            closedThrough = closedDispatchTime;
             while (dispatchedCount > 0)
             {
                 batch.Add(events.Dequeue());
@@ -279,9 +281,6 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
         return true;
     }
 
-    // SDL2 may reuse the current millisecond for a sample in the next dispatch.
-    internal ulong ClosedThrough(ulong dispatch) => sdl3 ? dispatch : dispatch >= nanoseconds_per_millisecond ? dispatch - 1 : 0;
-
     private void completeDispatch()
     {
         lock (sessionGate)
@@ -312,13 +311,17 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
                     // Update runs after the window drains its dispatch batch. Check for fresh native
                     // joystick events while producers are locked so the snapshot cannot overtake them.
                     var time = GetMonotonicTimeNanoseconds();
-                    if (hasPendingJoystickEvents())
-                        return;
-
+                    var pending = hasPendingJoystickEvents();
                     lock (queueGate)
                     {
                         dispatchTime = time;
                         dispatchedCount = events.Count;
+                        // Pending input can delay deadlines and the native snapshot, but not events already dispatched.
+                        if (pending)
+                            return;
+
+                        // SDL2 may reuse the current millisecond for a sample in the next dispatch.
+                        closedDispatchTime = sdl3 ? time : time >= nanoseconds_per_millisecond ? time - 1 : 0;
                         if (axisBaselines.Count > capacity - events.Count)
                             return;
 

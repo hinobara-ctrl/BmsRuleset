@@ -61,7 +61,8 @@ public partial class BmsInputManager(RulesetInfo ruleset, int variant)
         controllerConfig = config;
         var profiles = config.GetControllerProfiles();
         profileSetting = config.Get<string>(BmsRulesetSetting.ControllerProfilesV2);
-        if (profiles?.Setups.Any(setup => setup.Variant == controllerVariant) == true
+        if (profiles != null && !profiles.IsExplicitlyUnassigned(controllerVariant)
+            && profiles.Setups.Any(setup => setup.Variant == controllerVariant)
             && BmsControllerCapture.TryStart(window) is { } capture)
             controllers = new BmsControllerGameplay(capture, profiles, controllerVariant, this);
     }

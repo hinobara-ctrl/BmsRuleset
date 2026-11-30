@@ -31,7 +31,7 @@ public class BmsRulesetConfigManager(SettingsStore? settings, RulesetInfo rulese
             return readControllerProfiles();
     }
 
-    internal bool TryUpdateControllerProfiles(Func<BmsControllerProfiles, BmsControllerProfiles> update)
+    internal bool TryUpdateControllerProfiles(Func<BmsControllerProfiles, BmsControllerProfiles?> update)
     {
         lock (controllerProfileGate)
         {
@@ -40,7 +40,7 @@ public class BmsRulesetConfigManager(SettingsStore? settings, RulesetInfo rulese
                 return false;
 
             var updated = update(existing);
-            if (!updated.IsValid())
+            if (updated?.IsValid() != true)
                 return false;
 
             SetValue(BmsRulesetSetting.ControllerProfilesV2, JsonSerializer.Serialize(updated));

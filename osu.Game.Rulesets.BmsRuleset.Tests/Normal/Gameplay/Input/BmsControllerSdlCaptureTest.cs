@@ -192,7 +192,7 @@ public unsafe class BmsControllerSdlCaptureTest
                 var memory = GC.GetAllocatedBytesForCurrentThread();
                 var start = Stopwatch.GetTimestamp();
                 window.Poll();
-                capture?.ReadDispatch(batch, out _);
+                capture?.ReadDispatch(batch, out _, out _);
                 if (frame >= 0)
                 {
                     elapsed[frame] = Stopwatch.GetElapsedTime(start);
@@ -510,6 +510,49 @@ public unsafe class BmsControllerSdlCaptureTest
         Assert.That(capture.TryGetTimestamp(movement, capture.GetMonotonicTimeNanoseconds(), out var timestamp), Is.True);
         processor.Sample(timestamp, movement.Value, transitions);
         Assert.That(transitions, Is.EqualTo(new[] { new BmsScratchTransition(timestamp, BmsAction.Scratch, true) }));
+    }
+
+    [Test]
+    public void SustainedAxisTrafficDrainsWhileTheNextNativeBatchIsPending()
+    {
+        using var client = new FrameworkWindow();
+        using var capture = startCapture(client, capacity: 32);
+        var id = (uint)client.AttachJoystick(gamepad: false);
+        client.SetAxis((SDL_JoystickID)id, 0, 1000);
+        Assert.That(capture.TryRequestAxisBaseline(id, 0), Is.True);
+        client.Poll();
+        var received = new List<BmsControllerEvent>();
+        capture.ReadDispatch(received, out _, out var beforePending);
+        Assert.That(received.Last().Kind, Is.EqualTo(BmsControllerEventKind.AxisBaseline));
+        received.Clear();
+
+        const int frames = 512;
+        bool eachFrameDrained = true;
+        client.QueueAxis(id, 0, 1001);
+        for (var frame = 1; frame <= frames; frame++)
+        {
+            client.PollNative();
+            client.QueueAxis(id, 0, (short)(1001 + frame));
+            client.RaiseUpdate();
+
+            var before = received.Count;
+            var sampledTime = capture.ReadDispatch(received, out _, out var closedThrough);
+            Assert.That(closedThrough, Is.EqualTo(beforePending), "An undispatched sample can precede a deadline.");
+            eachFrameDrained &= received.Count == before + 1;
+            foreach (var sample in received.Skip(before))
+                Assert.That(capture.TryGetTimestamp(sample, sampledTime, out _), Is.True);
+        }
+        client.Poll();
+        capture.ReadDispatch(received, out var dropped, out var drainedThrough);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(eachFrameDrained, Is.True, "A dispatched sample must be available before the next native batch empties.");
+            Assert.That(dropped, Is.Zero);
+            Assert.That(received.Select(input => input.Value), Is.EqualTo(Enumerable.Range(1001, frames + 1).Select(value => (short)value)));
+            Assert.That(received.Select(input => input.TimestampNanoseconds), Is.Ordered);
+            Assert.That(drainedThrough, Is.GreaterThanOrEqualTo(received.Last().TimestampNanoseconds));
+        });
     }
 
     [Test]
@@ -1006,9 +1049,11 @@ public unsafe class BmsControllerSdlCaptureTest
 
         public void Poll()
         {
-            poll.Invoke(window, null);
+            PollNative();
             RaiseUpdate();
         }
+
+        public void PollNative() => poll.Invoke(window, null);
 
         public void PushTrace(IEnumerable<BmsControllerEvent> batch)
         {

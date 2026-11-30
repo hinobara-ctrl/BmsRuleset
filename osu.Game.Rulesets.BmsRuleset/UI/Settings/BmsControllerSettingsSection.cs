@@ -105,7 +105,7 @@ internal abstract partial class BmsControllerSettingsSection : SettingsSubsectio
 
         try
         {
-            Capture.ReadDispatch(dispatch, out var dropped);
+            Capture.ReadDispatch(dispatch, out var dropped, out _);
             if (Capture.IsFaulted || dropped != 0)
             {
                 Stop();
@@ -141,6 +141,16 @@ internal abstract partial class BmsControllerSettingsSection : SettingsSubsectio
     }
 
     protected abstract void Render();
+
+    protected bool SaveProfiles(Func<BmsControllerProfiles, BmsControllerProfiles?> update)
+    {
+        if (Config.TryUpdateControllerProfiles(update))
+            return true;
+
+        Status.Text = BmsStrings.ControllerSaveFailed;
+        Scheduler.AddOnce(Render);
+        return false;
+    }
 
     protected uint? Connected(BmsControllerProfiles profiles, BmsControllerSlot slot, BmsControllerDevice[]? inventory = null)
     {

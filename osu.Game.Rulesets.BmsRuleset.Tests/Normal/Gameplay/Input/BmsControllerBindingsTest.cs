@@ -459,6 +459,73 @@ public partial class BmsControllerBindingsTest
     }
 
     [Test]
+    public void ReopensExplicitUnassignedForAllEightVariantsAndKeepsOneSidedSetups()
+    {
+        using var host = new TestRunHeadlessGameHost($"{nameof(BmsControllerBindingsTest)}-{Guid.NewGuid()}");
+        var game = new ConfigTestGame(() =>
+        {
+            using var storage = new TemporaryNativeStorage($"{nameof(BmsControllerBindingsTest)}-{Guid.NewGuid()}", host);
+            var ruleset = new BmsRuleset().RulesetInfo;
+            BmsLayoutVariant[] variants = [BmsLayoutVariant.Bms5K, BmsLayoutVariant.Bms5K2P, BmsLayoutVariant.Bme7K,
+                BmsLayoutVariant.Bme7K2P, BmsLayoutVariant.Pms9K, BmsLayoutVariant.Bms5KDouble,
+                BmsLayoutVariant.Bme7KDouble, BmsLayoutVariant.Pms9KDouble];
+            var slot = new BmsControllerSlot(Guid.NewGuid(), Guid.NewGuid());
+            BmsControllerSetup[] setups = [
+                new(Guid.NewGuid(), BmsLayoutVariant.Bms5KDouble, [slot], [new(0, 2, BmsAction.Key1)], [], 1),
+                new(Guid.NewGuid(), BmsLayoutVariant.Bme7KDouble, [slot], [], [new(0, 1, BmsAction.P2Scratch)], 2),
+                new(Guid.NewGuid(), BmsLayoutVariant.Pms9KDouble, [slot], [new(0, 8, BmsAction.P2PmsKey9)], [], 2),
+            ];
+            using (var realm = new RealmAccess(storage, "selections.realm"))
+            using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
+            {
+                Assert.That(config.TryUpdateControllerProfiles(_ => new(new()
+                {
+                    [slot.ControllerId] = new("physical", new()
+                    {
+                        [slot.FirmwareId] = new(new("device"), [new(BmsControllerScratchKind.Analog, 0),
+                            new(BmsControllerScratchKind.Analog, 1, 1024, 720, 25, true)]),
+                    }),
+                }, setups, variants.ToDictionary(variant => variant, _ => Guid.Empty))), Is.True);
+                Assert.That(config.Save(), Is.True);
+            }
+
+            using (var realm = new RealmAccess(storage, "selections.realm"))
+            using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
+            {
+                var profiles = config.GetControllerProfiles()!;
+                Assert.That(profiles.Selected.Keys, Is.EquivalentTo(variants));
+                Assert.That(profiles.Selected.Values, Is.All.EqualTo(Guid.Empty));
+                Assert.That(profiles.Setups.Select(setup => setup.Player), Is.EqualTo(new[] { 1, 2, 2 }));
+                Assert.That(profiles.Setups[0].Buttons, Is.EqualTo(setups[0].Buttons));
+                Assert.That(profiles.Setups[1].Scratch, Is.EqualTo(setups[1].Scratch));
+                Assert.That(profiles.Setups[2].Buttons, Is.EqualTo(setups[2].Buttons));
+                Assert.That(profiles.GetFirmware(slot).Disks[1], Is.EqualTo(new BmsControllerDisk(BmsControllerScratchKind.Analog, 1, 1024, 720, 25, true)));
+                Assert.That(config.TryUpdateControllerProfiles(current =>
+                {
+                    current.Selected.Remove(BmsLayoutVariant.Bme7K);
+                    foreach (var setup in setups)
+                        current.Selected[setup.Variant] = setup.Id;
+                    return current;
+                }), Is.True);
+                Assert.That(config.Save(), Is.True);
+            }
+
+            using (var realm = new RealmAccess(storage, "selections.realm"))
+            using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
+            {
+                var selected = config.GetControllerProfiles()!.Selected;
+                Assert.That(selected.ContainsKey(BmsLayoutVariant.Bme7K), Is.False);
+                Assert.That(selected[BmsLayoutVariant.Bme7K2P], Is.EqualTo(Guid.Empty));
+                foreach (var setup in setups)
+                    Assert.That(selected[setup.Variant], Is.EqualTo(setup.Id));
+            }
+        });
+        host.Run(game);
+        if (game.Error != null)
+            throw game.Error;
+    }
+
+    [Test]
     public void LegacyMigrationSharesOnlyUnambiguousPhysicalIdentities()
     {
         using var config = new BmsRulesetConfigManager(null, new BmsRuleset().RulesetInfo);

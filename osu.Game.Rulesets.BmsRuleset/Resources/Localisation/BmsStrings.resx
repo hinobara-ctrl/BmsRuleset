@@ -479,6 +479,7 @@
   <data name="controller_unavailable" xml:space="preserve"><value>The controller is unavailable for this operation.</value></data>
   <data name="controller_unnamed" xml:space="preserve"><value>Controller profile</value></data>
   <data name="controller_unassigned" xml:space="preserve"><value>Unassigned</value></data>
+  <data name="controller_automatic" xml:space="preserve"><value>Automatic</value></data>
   <data name="controller_profile" xml:space="preserve"><value>Controller profile</value></data>
   <data name="controller_player" xml:space="preserve"><value>Player {0}</value></data>
   <data name="controller_firmware_name" xml:space="preserve"><value>{0} · Firmware {1}</value></data>
@@ -499,6 +500,8 @@
   <data name="controller_action_binding" xml:space="preserve"><value>{0} · {1}</value></data>
   <data name="controller_clear_action" xml:space="preserve"><value>Clear {0}</value></data>
   <data name="controller_assigned" xml:space="preserve"><value>Assignment saved</value></data>
+  <data name="controller_save_failed" xml:space="preserve"><value>Controller settings could not be saved.</value></data>
+  <data name="controller_analog_shared_binding" xml:space="preserve"><value>Scratch and Reverse Scratch share this analog axis. Assigning or clearing either direction changes both.</value></data>
   <data name="controller_cancel" xml:space="preserve"><value>Cancel assignment</value></data>
   <data name="controller_conflict" xml:space="preserve"><value>This button is already assigned to another action in this profile.</value></data>
   <data name="controller_press_button" xml:space="preserve"><value>Press a button on the controller.</value></data>

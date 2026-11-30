@@ -157,11 +157,8 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
         period.Current.Value = disk.Period;
         period.Current.ValueChanged += change =>
         {
-            if (change.NewValue is null or >= 2 and <= 65536)
-            {
-                abortCalibration();
-                editDisk(current => current with { Period = change.NewValue, UnitsPerTurn = null }, render: true);
-            }
+            abortCalibration();
+            editDisk(current => current with { Period = change.NewValue, UnitsPerTurn = null }, render: true);
         };
         Add(period);
         if (disk.Period.HasValue)
@@ -170,11 +167,8 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
             units.Current.Value = disk.UnitsPerTurn;
             units.Current.ValueChanged += change =>
             {
-                if (change.NewValue is null or > 0)
-                {
-                    abortCalibration();
-                    editDisk(current => current with { UnitsPerTurn = change.NewValue }, render: true);
-                }
+                abortCalibration();
+                editDisk(current => current with { UnitsPerTurn = change.NewValue }, render: true);
             };
             Add(units);
         }
@@ -221,8 +215,8 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
             Render();
             return;
         }
-        Status.Text = BmsStrings.ControllerAssigned;
-        editDisk(current => current with { Period = result.Period, UnitsPerTurn = result.Units }, render: true);
+        if (editDisk(current => current with { Period = result.Period, UnitsPerTurn = result.Units }, render: true))
+            Status.Text = BmsStrings.ControllerAssigned;
     }
 
     private void abortCalibration()
@@ -253,17 +247,21 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
         return travel != 0 ? (period.Value, Math.Abs(travel)) : null;
     }
 
-    private void editDisk(Func<BmsControllerDisk, BmsControllerDisk> edit, bool render = false)
+    private bool editDisk(Func<BmsControllerDisk, BmsControllerDisk> edit, bool render = false)
     {
+        bool saved;
         IgnoreProfileUpdates = true;
         try
         {
-            Config.TryUpdateControllerProfiles(profiles =>
+            saved = SaveProfiles(profiles =>
             {
-                var firmware = profiles.GetFirmware(selected);
+                if (!profiles.Controllers.TryGetValue(selected.ControllerId, out var controller)
+                    || !controller.Firmware.TryGetValue(selected.FirmwareId, out var firmware))
+                    return null;
+
                 var disks = firmware.Disks.Concat(Enumerable.Repeat(new BmsControllerDisk(BmsControllerScratchKind.None), 2)).Take(2).ToArray();
                 var disk = disks[diskIndex] = edit(disks[diskIndex]);
-                profiles.Controllers[selected.ControllerId].Firmware[selected.FirmwareId] = firmware with { Disks = disks };
+                controller.Firmware[selected.FirmwareId] = firmware with { Disks = disks };
                 return disk.Kind == BmsControllerScratchKind.Analog ? profiles : profiles with
                 {
                     Setups = profiles.Setups.Select(setup => setup with
@@ -274,8 +272,9 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
             });
         }
         finally { IgnoreProfileUpdates = false; }
-        if (render)
+        if (saved && render)
             Scheduler.AddOnce(Render);
+        return saved;
     }
 
     private void monitor(BmsControllerEvent input)
@@ -347,11 +346,13 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
     {
         var slot = new BmsControllerSlot(newMode ? selected.ControllerId : Guid.NewGuid(), Guid.NewGuid());
         var identity = new BmsControllerDeviceIdentity(source.Model, source.Serial, source.Path, source.Axes, source.Buttons);
-        if (Config.TryUpdateControllerProfiles(profiles =>
+        if (SaveProfiles(profiles =>
         {
             if (!newMode)
                 profiles.Controllers[slot.ControllerId] = new(source.Name, [], Pms: !withDisks);
-            profiles.Controllers[slot.ControllerId].Firmware[slot.FirmwareId] = new(identity, withDisks ? [new(BmsControllerScratchKind.None)] : []);
+            if (!profiles.Controllers.TryGetValue(slot.ControllerId, out var controller))
+                return null;
+            controller.Firmware[slot.FirmwareId] = new(identity, withDisks ? [new(BmsControllerScratchKind.None)] : []);
             return profiles;
         }))
         {

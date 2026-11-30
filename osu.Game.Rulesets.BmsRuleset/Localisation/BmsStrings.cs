@@ -911,6 +911,9 @@ public static class BmsStrings
     public static LocalisableString ControllerActionBinding(LocalisableString action, LocalisableString binding) => get("controller_action_binding", action, binding);
     public static LocalisableString ControllerClearAction(LocalisableString action) => get("controller_clear_action", action);
     public static LocalisableString ControllerAssigned => get("controller_assigned");
+    public static LocalisableString ControllerSaveFailed => get("controller_save_failed");
+    public static LocalisableString ControllerAutomatic => get("controller_automatic");
+    public static LocalisableString ControllerAnalogSharedBinding => get("controller_analog_shared_binding");
     public static LocalisableString ControllerCancel => get("controller_cancel");
     public static LocalisableString ControllerConflict => get("controller_conflict");
     public static LocalisableString ControllerPressButton => get("controller_press_button");

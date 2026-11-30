@@ -25,7 +25,8 @@ internal sealed partial class BmsControllerVariantSettings(
     private RealmAccess? realm { get; set; }
 
     protected override LocalisableString Header => new BmsRuleset().GetVariantName((int)variant);
-    private bool doublePlay => variant is BmsLayoutVariant.Bms5KDouble or BmsLayoutVariant.Bme7KDouble or BmsLayoutVariant.Pms9KDouble;
+    private static readonly BmsControllerSlot automatic = new(Guid.Empty, new Guid("00000000-0000-0000-0000-000000000001"));
+    private bool doublePlay => BmsControllerSetup.IsDoublePlay(variant);
 
     protected override void LoadComplete()
     {
@@ -51,21 +52,23 @@ internal sealed partial class BmsControllerVariantSettings(
             return;
         }
 
-        var chosen = profiles.Setups.FirstOrDefault(setup => setup.Id == profiles.Selected.GetValueOrDefault(variant));
-        var available = profiles.GetSlots();
-        var first = chosen?.Devices.FirstOrDefault() ?? default;
-        var second = chosen?.Devices.LastOrDefault() ?? default;
-        AddChoices(doublePlay ? BmsStrings.ControllerPlayer(1) : BmsStrings.ControllerProfile,
-            available.Prepend(default), first, slot => slot == default ? BmsStrings.ControllerUnassigned : ProfileName(profiles, slot),
-            slot => select(slot, doublePlay ? second : slot));
+        var chosen = selectedSetup(profiles);
+        var choices = profiles.GetSlots().Prepend(default);
+        var initial = profiles.Selected.ContainsKey(variant) ? default : automatic;
+        if (initial == automatic)
+            choices = choices.Prepend(automatic);
+        AddChoices(doublePlay ? BmsStrings.ControllerPlayer(1) : BmsStrings.ControllerProfile, choices,
+            chosen?.DeviceForPlayer(1) ?? initial, profileName, slot => select(slot, 1));
         if (doublePlay)
-            AddChoices(BmsStrings.ControllerPlayer(2), available.Prepend(default), second,
-                slot => slot == default ? BmsStrings.ControllerUnassigned : ProfileName(profiles, slot), slot => select(first, slot));
+            AddChoices(BmsStrings.ControllerPlayer(2), choices, chosen?.DeviceForPlayer(2) ?? initial, profileName, slot => select(slot, 2));
+
+        LocalisableString profileName(BmsControllerSlot slot) => slot == automatic ? BmsStrings.ControllerAutomatic
+            : slot == default ? BmsStrings.ControllerUnassigned : ProfileName(profiles, slot);
 
         if (chosen != null && chosen.Devices.Length > 0)
         {
             var actions = BmsKeyBindingConfiguration.GetDefaultKeyBindings((int)variant).Select(binding => (BmsAction)binding.Action).Distinct();
-            foreach (var action in actions)
+            foreach (var action in actions.Where(chosen.AllowsAction))
             {
                 var disk = scratchFor(profiles, chosen, action);
                 var buttons = chosen.Buttons.Where(binding => binding.Action == action).Select(binding => BmsStrings.ControllerButton(binding.Button + 1)).ToArray();
@@ -77,6 +80,7 @@ internal sealed partial class BmsControllerVariantSettings(
                 var bind = new SettingsButtonV2
                 {
                     Text = BmsStrings.ControllerActionBinding(ActionName(action), label),
+                    TooltipText = disk.HasValue ? BmsStrings.ControllerAnalogSharedBinding : default,
                     Action = () => assign(profiles, chosen, action),
                     Width = assigned ? 0.78f : 1,
                     Height = 34,
@@ -94,7 +98,7 @@ internal sealed partial class BmsControllerVariantSettings(
                     row.Add(new SettingsButtonV2
                     {
                         Text = BmsStrings.ControllerClear,
-                        TooltipText = BmsStrings.ControllerClearAction(ActionName(action)),
+                        TooltipText = mappedAxis.HasValue ? BmsStrings.ControllerAnalogSharedBinding : BmsStrings.ControllerClearAction(ActionName(action)),
                         Width = 0.22f,
                         Height = bind.Height,
                         Padding = new MarginPadding { Left = 4 },
@@ -115,7 +119,7 @@ internal sealed partial class BmsControllerVariantSettings(
                 Action = () =>
                 {
                     Stop();
-                    Config.TryUpdateControllerProfiles(current => current.ResetBindings(chosen.Id));
+                    SaveProfiles(current => current.Setups.Any(setup => setup.Id == chosen.Id) ? current.ResetBindings(chosen.Id) : null);
                 },
             });
         }
@@ -125,27 +129,35 @@ internal sealed partial class BmsControllerVariantSettings(
         Add(Status);
     }
 
-    private void select(BmsControllerSlot first, BmsControllerSlot second)
+    private BmsControllerSetup? selectedSetup(BmsControllerProfiles profiles) =>
+        profiles.Setups.FirstOrDefault(setup => setup.Id == profiles.Selected.GetValueOrDefault(variant));
+
+    private void select(BmsControllerSlot slot, int player)
     {
         Stop();
-        if (first == default && second != default)
-            return;
-        var slots = new[] { first, second }.Where(slot => slot != default).Distinct().ToArray();
-        Config.TryUpdateControllerProfiles(profiles =>
+        SaveProfiles(profiles =>
         {
+            var previous = selectedSetup(profiles);
+            var first = player == 1 ? slot : previous?.DeviceForPlayer(1) ?? default;
+            var second = !doublePlay ? default : player == 2 ? slot : previous?.DeviceForPlayer(2) ?? default;
+            var slots = new[] { first, second }.Where(device => device != default).Distinct().ToArray();
             if (slots.Length == 0)
             {
-                profiles.Selected.Remove(variant);
+                profiles.Selected[variant] = Guid.Empty;
                 return profiles;
             }
 
-            if (slots.Select(slot => slot.ControllerId).Distinct().Count() != slots.Length)
-                return profiles;
+            if (slots.Select(device => device.ControllerId).Distinct().Count() != slots.Length)
+                return null;
 
-            var setup = profiles.Setups.FirstOrDefault(candidate => candidate.Variant == variant && candidate.Devices.SequenceEqual(slots));
+            int? singlePlayer = doublePlay && (first == default || second == default) ? first == default ? 2 : 1 : null;
+            var setup = profiles.Setups.FirstOrDefault(candidate => candidate.Variant == variant && candidate.Player == singlePlayer
+                && candidate.Devices.SequenceEqual(slots));
             if (setup == null)
             {
-                setup = new(Guid.NewGuid(), variant, slots, [], []);
+                setup = new(Guid.NewGuid(), variant, slots, [], [], singlePlayer);
+                if (previous != null)
+                    setup = retainBindings(previous, setup);
                 profiles = profiles with { Setups = [.. profiles.Setups, setup] };
             }
             profiles.Selected[variant] = setup.Id;
@@ -153,8 +165,26 @@ internal sealed partial class BmsControllerVariantSettings(
         });
     }
 
+    private static BmsControllerSetup retainBindings(BmsControllerSetup previous, BmsControllerSetup next)
+    {
+        int deviceSlot(int originalSlot, BmsAction action)
+        {
+            var device = previous.Devices[originalSlot];
+            return next.PlayerFor(action) is { } side && next.DeviceForPlayer(side) != device
+                ? -1 : Array.IndexOf(next.Devices, device);
+        }
+
+        return next with
+        {
+            Buttons = previous.Buttons.Select(binding => binding with { DeviceSlot = deviceSlot(binding.DeviceSlot, binding.Action) })
+                              .Where(binding => binding.DeviceSlot >= 0).ToArray(),
+            Scratch = previous.Scratch.Select(binding => binding with { DeviceSlot = deviceSlot(binding.DeviceSlot, binding.Action) })
+                              .Where(binding => binding.DeviceSlot >= 0).ToArray(),
+        };
+    }
+
     private int slotFor(BmsControllerSetup setup, BmsAction action) =>
-        setup.Devices.Length == 2 && BmsKeyBindingConfiguration.ActionToColumn(action, variant) >= BmsLayout.GetTotalColumns(variant) / 2 ? 1 : 0;
+        setup.Devices.Length == 2 && setup.PlayerFor(action) == 2 ? 1 : 0;
 
     private static BmsAction forward(BmsAction action) => action switch
     {
@@ -168,7 +198,9 @@ internal sealed partial class BmsControllerVariantSettings(
         if (BmsKeyBindingConfiguration.ReverseScratchAction(forward(action)) == null)
             return null;
         var disks = profiles.GetFirmware(setup.Devices[slotFor(setup, action)]).Disks;
-        var index = setup.Devices.Length == 1 && forward(action) == BmsAction.P2Scratch ? 1 : 0;
+        var existing = Array.FindIndex(setup.Scratch, binding => binding.Action == forward(action));
+        var index = existing >= 0 ? setup.Scratch[existing].Disk
+            : setup.Devices.Length == 1 && forward(action) == BmsAction.P2Scratch && (setup.Player == null || disks.Length > 1) ? 1 : 0;
         return index < disks.Length && disks[index] is { IsCalibrated: true, Axis: { } axis } ? (index, axis) : null;
     }
 
@@ -192,9 +224,9 @@ internal sealed partial class BmsControllerVariantSettings(
                 Stop();
             }
 
-            update(setup.Id, current => current with { Scratch = [.. current.Scratch.Where(binding => binding.Action != forward(action)
-                 && (binding.DeviceSlot != slot || binding.Disk != disk.Index)), new(slot, disk.Index, forward(action))] });
-            Status.Text = conflict ? BmsStrings.ControllerConventionalConflict : BmsStrings.ControllerAssigned;
+            if (update(setup.Id, current => current with { Scratch = [.. current.Scratch.Where(binding => binding.Action != forward(action)
+                 && (binding.DeviceSlot != slot || binding.Disk != disk.Index)), new(slot, disk.Index, forward(action))] }))
+                Status.Text = conflict ? BmsStrings.ControllerConventionalConflict : BmsStrings.ControllerAssigned;
             return;
         }
 
@@ -212,9 +244,9 @@ internal sealed partial class BmsControllerVariantSettings(
                 return;
             }
 
-            update(setup.Id, current => current with { Buttons = [.. current.Buttons.Where(binding =>
-                binding.DeviceSlot != slot || binding.Button != input.Channel), new(slot, input.Channel, action)] });
-            Status.Text = saved;
+            if (update(setup.Id, current => current with { Buttons = [.. current.Buttons.Where(binding =>
+                binding.DeviceSlot != slot || binding.Button != input.Channel), new(slot, input.Channel, action)] }))
+                Status.Text = saved;
         }))
             return;
 
@@ -234,6 +266,8 @@ internal sealed partial class BmsControllerVariantSettings(
         .Where(binding => binding.RulesetName == null || (binding.RulesetName == Constant.SHORT_NAME && binding.Variant == (int)variant))
         .AsEnumerable().Any(binding => binding.KeyCombination.Keys.Any(keys.Contains))) == true;
 
-    private void update(Guid id, Func<BmsControllerSetup, BmsControllerSetup> edit) => Config.TryUpdateControllerProfiles(profiles =>
-        profiles with { Setups = profiles.Setups.Select(setup => setup.Id == id ? edit(setup) : setup).ToArray() });
+    private bool update(Guid id, Func<BmsControllerSetup, BmsControllerSetup> edit) => SaveProfiles(profiles =>
+        profiles.Setups.Any(setup => setup.Id == id)
+            ? profiles with { Setups = profiles.Setups.Select(setup => setup.Id == id ? edit(setup) : setup).ToArray() }
+            : null);
 }

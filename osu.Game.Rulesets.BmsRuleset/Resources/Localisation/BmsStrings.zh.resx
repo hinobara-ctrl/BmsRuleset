@@ -476,6 +476,7 @@
   <data name="controller_unavailable" xml:space="preserve"><value>控制器无法执行此操作。</value></data>
   <data name="controller_unnamed" xml:space="preserve"><value>控制器配置</value></data>
   <data name="controller_unassigned" xml:space="preserve"><value>未分配</value></data>
+  <data name="controller_automatic" xml:space="preserve"><value>自动</value></data>
   <data name="controller_profile" xml:space="preserve"><value>控制器配置</value></data>
   <data name="controller_player" xml:space="preserve"><value>玩家 {0}</value></data>
   <data name="controller_firmware_name" xml:space="preserve"><value>{0} · 固件 {1}</value></data>
@@ -496,6 +497,8 @@
   <data name="controller_action_binding" xml:space="preserve"><value>{0} · {1}</value></data>
   <data name="controller_clear_action" xml:space="preserve"><value>清除 {0}</value></data>
   <data name="controller_assigned" xml:space="preserve"><value>已保存分配</value></data>
+  <data name="controller_save_failed" xml:space="preserve"><value>无法保存控制器设置。</value></data>
+  <data name="controller_analog_shared_binding" xml:space="preserve"><value>正向与反向搓盘共用此模拟轴。分配或清除任一方向会同时影响两个方向。</value></data>
   <data name="controller_cancel" xml:space="preserve"><value>取消分配</value></data>
   <data name="controller_conflict" xml:space="preserve"><value>此按钮已分配给此配置中的其他操作。</value></data>
   <data name="controller_press_button" xml:space="preserve"><value>请按下控制器上的一个按钮。</value></data>

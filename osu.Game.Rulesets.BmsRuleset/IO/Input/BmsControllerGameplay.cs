@@ -32,7 +32,7 @@ internal sealed class BmsControllerGameplay(BmsControllerCapture capture, BmsCon
     {
         frameTime = time;
         rate = clockRate;
-        var dispatch = capture.ReadDispatch(batch, out var losses);
+        var dispatch = capture.ReadDispatch(batch, out var losses, out var through);
         frameTicks = capture.GetMonotonicTimeNanoseconds();
         if (capture.IsFaulted)
             return false;
@@ -95,7 +95,6 @@ internal sealed class BmsControllerGameplay(BmsControllerCapture capture, BmsCon
         }
 
         batch.Clear();
-        var through = capture.ClosedThrough(dispatch);
         if (through >= lastTimestamp)
         {
             expire(through);
@@ -117,7 +116,7 @@ internal sealed class BmsControllerGameplay(BmsControllerCapture capture, BmsCon
         bool complete(BmsControllerSetup candidate) => candidate.Devices.Length > 0 && candidate.Devices.All(slot => deviceFor(slot).HasValue);
 
         var preferred = setups.FirstOrDefault(candidate => candidate.Id == profiles.Selected.GetValueOrDefault(variant));
-        var available = setups.Where(complete).Take(2).ToArray();
+        var available = setups.Where(candidate => (preferred?.Player == null || preferred.Player == candidate.Player) && complete(candidate)).Take(2).ToArray();
         var selected = preferred != null && complete(preferred) ? preferred
             : available.Length == 1 ? available[0] : setup ?? preferred;
         if (selected != setup)
