@@ -2,6 +2,7 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using NUnit.Framework;
@@ -354,10 +355,24 @@ public partial class TestSceneBmsControllerDispatchTiming : BmsPlayerTestScene
             }
             finally
             {
-                input.StopControllers();
+                var session = stopAndObserveCollection(input);
                 input.Clock = previousClock;
+                Assert.That(virtualWindow.UpdateSubscriptions, Is.Zero);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                Assert.That(session.IsAlive, Is.False);
             }
         });
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference stopAndObserveCollection(BmsInputManager input)
+    {
+        var session = typeof(BmsInputManager).GetField("controllers", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(input);
+        Assert.That(session, Is.TypeOf<BmsControllerGameplay>());
+        input.StopControllers();
+        return new WeakReference(session);
     }
 
     [TestCase(false)]

@@ -23,7 +23,8 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
     private int diskIndex;
     private bool identify;
     private List<short>? calibration;
-    private short? previousAxis;
+    private (byte Channel, short Position)? previousAxis;
+    private BmsControllerDisk[] monitoredDisks = [];
 
     protected override void Render()
     {
@@ -32,6 +33,8 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
         {
             calibration = null;
             identify = false;
+            previousAxis = null;
+            monitoredDisks = [];
         }
         if (!BmsControllerSettingsIntegration.Available)
         {
@@ -52,7 +55,7 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
         if (!enabled.Value || Config.GetControllerProfiles() is not { } profiles)
             return;
 
-        var slots = Slots(profiles).ToArray();
+        var slots = profiles.GetSlots();
         if (selected == default || !slots.Contains(selected))
             selected = slots.FirstOrDefault();
         if (slots.Length > 0)
@@ -60,9 +63,12 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
             {
                 Capture?.EndAssignment();
                 selected = slot;
+                device = null;
+                diskIndex = 0;
                 identify = false;
                 calibration = null;
                 previousAxis = null;
+                Status.Text = default;
                 Render();
             });
 
@@ -80,12 +86,14 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
         if (Capture != null)
         {
             var inventory = Capture.SnapshotDevices();
+            var connected = Connected(profiles, selected, inventory);
             if (device == null || inventory.All(pad => pad.Id != device))
-                device = inventory.Length == 1 ? inventory[0].Id : null;
+                device = connected ?? (selected == default && inventory.Length == 1 ? inventory[0].Id : null);
+            monitoredDisks = connected.HasValue && device == connected ? profiles.GetFirmware(selected).Disks : [];
             AddChoices(BmsStrings.ControllerDevice, inventory.Prepend(default), inventory.FirstOrDefault(pad => pad.Id == device),
                 pad => pad.Model != null ? BmsStrings.ControllerConnectionName(pad.Name is { } name ? (LocalisableString)name : BmsStrings.ControllerUnnamed,
                     Array.IndexOf(inventory, pad) + 1) : BmsStrings.ControllerUnassigned,
-                pad => { device = pad.Model != null ? pad.Id : null; Render(); });
+                pad => { abortCalibration(); device = pad.Model != null ? pad.Id : null; Render(); });
             if (device is { } instance && inventory.FirstOrDefault(pad => pad.Id == instance) is { Model: not null } current)
             {
                 AddButton(BmsStrings.ControllerCreateBms, () => addProfile(current, withDisks: true, newMode: false));
@@ -96,9 +104,8 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
 
             if (selected != default)
             {
-                if (Connected(profiles, selected) is { } connected)
+                if (connected != null)
                 {
-                    device ??= connected;
                     if (Status.Text == default)
                         Status.Text = BmsStrings.ControllerConnected;
                 }
@@ -126,26 +133,51 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
     private void renderDisk(BmsControllerProfiles profiles, BmsControllerFirmware mode)
     {
         AddChoices(BmsStrings.ControllerDisk, new[] { 0, 1 }, diskIndex, index => BmsStrings.ControllerPlayer(index + 1),
-            index => { Capture?.EndAssignment(); calibration = null; diskIndex = index; Render(); });
+            index => { abortCalibration(); diskIndex = index; Render(); });
         var disk = mode.Disks.ElementAtOrDefault(diskIndex) ?? new BmsControllerDisk(BmsControllerScratchKind.None);
         AddChoices(BmsStrings.ControllerScratchType, Enum.GetValues<BmsControllerScratchKind>(), disk.Kind, nameOf,
-            kind => editDisk(current => current with { Kind = kind }, render: true));
+            kind =>
+            {
+                abortCalibration();
+                editDisk(current => current with { Kind = kind }, render: true);
+            });
         if (disk.Kind != BmsControllerScratchKind.Analog)
             return;
 
         if (mode.Identity.Axes is > 0 and <= 256)
             AddChoices(BmsStrings.ControllerAxisLabel, Enumerable.Range(0, mode.Identity.Axes.Value).Prepend(-1), (int?)disk.Axis ?? -1,
                 axis => axis < 0 ? BmsStrings.ControllerUnassigned : BmsStrings.ControllerAxis(axis + 1),
-                axis => editDisk(current => current with { Axis = axis < 0 ? null : (byte)axis, Period = null, UnitsPerTurn = null }, render: true));
+                axis =>
+                {
+                    abortCalibration();
+                    editDisk(current => current with { Axis = axis < 0 ? null : (byte)axis, Period = null, UnitsPerTurn = null }, render: true);
+                });
 
         var period = new SettingsNumberBox { LabelText = BmsStrings.ControllerPeriod };
         period.Current.Value = disk.Period;
         period.Current.ValueChanged += change =>
         {
             if (change.NewValue is null or >= 2 and <= 65536)
+            {
+                abortCalibration();
                 editDisk(current => current with { Period = change.NewValue, UnitsPerTurn = null }, render: true);
+            }
         };
         Add(period);
+        if (disk.Period.HasValue)
+        {
+            var units = new SettingsNumberBox { LabelText = BmsStrings.ControllerUnitsPerTurn, TooltipText = BmsStrings.ControllerUnitsPerTurnHint };
+            units.Current.Value = disk.UnitsPerTurn;
+            units.Current.ValueChanged += change =>
+            {
+                if (change.NewValue is null or > 0)
+                {
+                    abortCalibration();
+                    editDisk(current => current with { UnitsPerTurn = change.NewValue }, render: true);
+                }
+            };
+            Add(units);
+        }
         var deadzone = new BindableDouble((double)disk.Deadzone / 100) { MinValue = 0, MaxValue = 1, Precision = 0.01, Default = 0.5 };
         deadzone.ValueChanged += change => editDisk(current => current with { Deadzone = decimal.Round((decimal)change.NewValue * 100, 2) });
         Add(new SettingsItemV2(new FormSliderBar<double>
@@ -165,7 +197,8 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
                     finishCalibration(disk);
                     return;
                 }
-                if (Connected(profiles, selected) is not { } connected || !Capture.TryBeginAssignment(connected, axis: true, channel: axis))
+                if (Connected(profiles, selected) is not { } connected || connected != device
+                    || !Capture.TryBeginAssignment(connected, axis: true, channel: axis))
                 {
                     Status.Text = BmsStrings.ControllerCalibrationUnavailable;
                     return;
@@ -181,33 +214,43 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
     private void finishCalibration(BmsControllerDisk disk)
     {
         var samples = calibration!;
-        calibration = null;
-        Capture?.EndAssignment();
-        var period = disk.Period ?? (samples.Contains(short.MinValue) && samples.Contains(short.MaxValue) ? 65536 : 0);
-        int travel = 0;
-        if (period > 1)
-        {
-            for (var i = 1; i < samples.Count; i++)
-            {
-                var delta = (samples[i] - samples[i - 1]) % period;
-                if (Math.Abs(delta) * 2 == period)
-                {
-                    travel = 0;
-                    break;
-                }
-                if (Math.Abs(delta) * 2 > period)
-                    delta -= Math.Sign(delta) * period;
-                travel += delta;
-            }
-        }
-        if (travel == 0)
+        abortCalibration();
+        if (MeasureCalibration(samples, disk.Period) is not { } result)
         {
             Status.Text = BmsStrings.ControllerCalibrationUnavailable;
             Render();
             return;
         }
         Status.Text = BmsStrings.ControllerAssigned;
-        editDisk(current => current with { Period = period, UnitsPerTurn = Math.Abs(travel) }, render: true);
+        editDisk(current => current with { Period = result.Period, UnitsPerTurn = result.Units }, render: true);
+    }
+
+    private void abortCalibration()
+    {
+        if (calibration != null)
+            Capture?.EndAssignment();
+        calibration = null;
+        previousAxis = null;
+    }
+
+    internal static (int Period, int Units)? MeasureCalibration(IReadOnlyList<short> samples, int? knownPeriod)
+    {
+        var period = knownPeriod;
+        for (var i = 1; period == null && i < samples.Count; i++)
+            if (Math.Abs(samples[i] - samples[i - 1]) == ushort.MaxValue)
+                period = 65536;
+        if (period == null)
+            return null;
+
+        // Samples measure net travel. The player supplies the physical reference of exactly one turn.
+        var travel = 0;
+        for (var i = 1; i < samples.Count; i++)
+        {
+            if (BmsAnalogScratchProcessor.CircularStep(samples[i - 1], samples[i], period.Value) is not { } delta)
+                return null;
+            travel += delta;
+        }
+        return travel != 0 ? (period.Value, Math.Abs(travel)) : null;
     }
 
     private void editDisk(Func<BmsControllerDisk, BmsControllerDisk> edit, bool render = false)
@@ -239,10 +282,11 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
     {
         if (input.Kind is BmsControllerEventKind.Connected or BmsControllerEventKind.Disconnected)
         {
+            Status.Text = default;
             if (input.Kind == BmsControllerEventKind.Disconnected && input.DeviceId == device)
             {
                 calibration = null;
-                Status.Text = BmsStrings.ControllerDisconnected;
+                previousAxis = null;
             }
             Render();
             return;
@@ -275,8 +319,18 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
             return;
         if (input.Kind == BmsControllerEventKind.Axis)
         {
-            Status.Text = BmsStrings.ControllerAxisReading(input.Channel + 1, input.Value, Math.Sign(input.Value - (previousAxis ?? input.Value)));
-            previousAxis = input.Value;
+            Status.Text = BmsStrings.ControllerAxisRawReading(input.Channel + 1, input.Value);
+            if (previousAxis is { } prior && prior.Channel == input.Channel)
+            {
+                foreach (var disk in monitoredDisks)
+                    if (disk.Axis == input.Channel && disk.IsCalibrated && disk.Period is { } period)
+                    {
+                        if (BmsAnalogScratchProcessor.CircularStep(prior.Position, input.Value, period) is { } delta)
+                            Status.Text = BmsStrings.ControllerAxisReading(input.Channel + 1, input.Value, Math.Sign(disk.Inverted ? -delta : delta));
+                        break;
+                    }
+            }
+            previousAxis = (input.Channel, input.Value);
         }
         else if (input.Kind == BmsControllerEventKind.Button)
             Status.Text = BmsStrings.ControllerButtonReading(input.Channel + 1, input.Value != 0 ? BmsStrings.ControllerPressed : BmsStrings.ControllerReleased);

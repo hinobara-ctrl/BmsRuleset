@@ -80,7 +80,9 @@ internal abstract partial class BmsControllerSettingsSection : SettingsSubsectio
         return true;
     }
 
-    protected void Stop()
+    protected void Stop() => stop(render: true);
+
+    private void stop(bool render)
     {
         onInput = null;
         if (Capture == null)
@@ -89,7 +91,7 @@ internal abstract partial class BmsControllerSettingsSection : SettingsSubsectio
         captureOwner = null;
         Capture.Dispose();
         Capture = null;
-        if (IsLoaded)
+        if (render && IsLoaded)
             Scheduler.AddOnce(Render);
     }
 
@@ -127,7 +129,7 @@ internal abstract partial class BmsControllerSettingsSection : SettingsSubsectio
     {
         if (isDisposing)
         {
-            Stop();
+            stop(render: false);
             if (profilesChanged != null)
                 profilesChanged.ValueChanged -= scheduleRender;
             if (panel != null)
@@ -140,30 +142,27 @@ internal abstract partial class BmsControllerSettingsSection : SettingsSubsectio
 
     protected abstract void Render();
 
-    protected uint? Connected(BmsControllerProfiles profiles, BmsControllerSlot slot)
+    protected uint? Connected(BmsControllerProfiles profiles, BmsControllerSlot slot, BmsControllerDevice[]? inventory = null)
     {
-        var inventory = Capture?.SnapshotDevices() ?? [];
-        if (Config.IdentifiedControllers.TryGetValue(slot, out var id) && inventory.Any(device => device.Id == id))
-            return id;
-        var selected = profiles.GetFirmware(slot).Identity;
-        var matches = inventory.Select(device => (device.Id, Priority: selected.MatchPriority(device)))
-            .Where(match => match.Priority >= 0).OrderByDescending(match => match.Priority).Take(2).ToArray();
-        if (matches.Length == 0 || (matches.Length == 2 && matches[0].Priority == matches[1].Priority))
+        if (slot == default)
             return null;
-        var candidate = inventory.Single(device => device.Id == matches[0].Id);
-        var indistinguishable = profiles.Controllers.SelectMany(controller => controller.Value.Firmware.Select(mode =>
-            (Slot: new BmsControllerSlot(controller.Key, mode.Key), Priority: mode.Value.Identity.MatchPriority(candidate))))
-            .Any(mode => mode.Slot != slot && mode.Priority >= matches[0].Priority);
-        return indistinguishable ? null : matches[0].Id;
+        var slots = profiles.GetSlots();
+        var registry = profiles.CreateRegistry(slots);
+        registry.UpdateDevices(inventory ?? Capture?.SnapshotDevices() ?? [], slots, Config.IdentifiedControllers);
+        return registry.GetDevice(Array.IndexOf(slots, slot));
     }
 
-    protected static IEnumerable<BmsControllerSlot> Slots(BmsControllerProfiles profiles) => profiles.Controllers
-        .SelectMany(controller => controller.Value.Firmware.Keys.Select(mode => new BmsControllerSlot(controller.Key, mode)));
-
-    protected static LocalisableString ProfileName(BmsControllerProfiles profiles, BmsControllerSlot slot)
+    internal static LocalisableString ProfileName(BmsControllerProfiles profiles, BmsControllerSlot slot)
     {
         var profile = profiles.Controllers[slot.ControllerId];
         var name = profile.Name is { } storedName ? (LocalisableString)storedName : BmsStrings.ControllerUnnamed;
+        var duplicates = profiles.Controllers.Where(entry => entry.Key != slot.ControllerId && entry.Value.Name == profile.Name).ToArray();
+        if (duplicates.Length > 0)
+        {
+            var id = slot.ControllerId.ToString("N");
+            var shortId = id[..8];
+            name = BmsStrings.ControllerProfileIdentifier(name, duplicates.Any(entry => entry.Key.ToString("N").StartsWith(shortId, StringComparison.Ordinal)) ? id : shortId);
+        }
         return profile.Firmware.Count == 1 ? name : BmsStrings.ControllerFirmwareName(name, Array.IndexOf(profile.Firmware.Keys.ToArray(), slot.FirmwareId) + 1);
     }
 

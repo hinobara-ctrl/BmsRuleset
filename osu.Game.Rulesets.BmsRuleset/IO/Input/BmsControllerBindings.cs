@@ -45,19 +45,22 @@ internal sealed class BmsControllerBindings
 {
     private readonly BmsLayoutVariant variant;
     private readonly BmsControllerDeviceIdentity[] devices;
-    private readonly Dictionary<(int Slot, byte Button), BmsAction> buttons;
+    private readonly Dictionary<(int Slot, byte Button), BmsAction> buttons = [];
     private readonly uint?[] assignments;
     private BmsControllerDevice[] inventory = [];
 
-    internal BmsControllerBindings(BmsLayoutVariant variant, BmsControllerProfile profile)
+    internal BmsControllerBindings(BmsControllerDeviceIdentity[] devices)
     {
-        if (!profile.IsValidFor(variant))
-            throw new ArgumentException("The controller profile does not match the layout.", nameof(profile));
-
-        this.variant = variant;
-        devices = [.. profile.Devices];
-        buttons = profile.Buttons.ToDictionary(binding => (binding.DeviceSlot, binding.Button), binding => binding.Action);
+        this.devices = devices;
         assignments = new uint?[devices.Length];
+    }
+
+    internal BmsControllerBindings(BmsLayoutVariant variant, BmsControllerProfile profile)
+        : this(profile.IsValidFor(variant) ? [.. profile.Devices]
+            : throw new ArgumentException("The controller profile does not match the layout.", nameof(profile)))
+    {
+        this.variant = variant;
+        buttons = profile.Buttons.ToDictionary(binding => (binding.DeviceSlot, binding.Button), binding => binding.Action);
     }
 
     internal BmsControllerProfile GetProfile() => new([.. devices],
@@ -66,6 +69,10 @@ internal sealed class BmsControllerBindings
     internal uint? GetDevice(int slot) => assignments[slot];
 
     internal void SetDevices(uint?[] assigned) => assigned.CopyTo(assignments, 0);
+
+    internal void UpdateDevices(BmsControllerDevice[] connected, BmsControllerSlot[] slots, IReadOnlyDictionary<BmsControllerSlot, uint> identified) =>
+        UpdateDevices(connected, Enumerable.Range(0, slots.Length).Where(index => identified.ContainsKey(slots[index]))
+            .ToDictionary(index => index, index => identified[slots[index]]));
 
     internal void UpdateDevices(BmsControllerDevice[] connected, IReadOnlyDictionary<int, uint>? identified = null)
     {

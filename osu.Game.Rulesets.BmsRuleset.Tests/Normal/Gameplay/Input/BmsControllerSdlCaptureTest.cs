@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
@@ -17,6 +18,7 @@ using osu.Framework.Input.States;
 using osu.Framework.Platform;
 using osu.Game.Rulesets.BmsRuleset.BmsParser;
 using osu.Game.Rulesets.BmsRuleset.IO.Input;
+using osu.Game.Rulesets.BmsRuleset.UI.Settings;
 using SDL;
 using Sdl2 = SDL2.SDL;
 using static SDL.SDL3;
@@ -143,6 +145,89 @@ public unsafe class BmsControllerSdlCaptureTest
         client.DetachJoystick(device);
         Assert.That(read(capture).Where(input => input.Kind == BmsControllerEventKind.Disconnected)
                               .Select(input => input.DeviceId), Is.EqualTo(new[] { (uint?)(uint)device }));
+    }
+
+    [TestCase(7, 1, TestName = "NativeSpDispatchDrainsAndReleasesCapture")]
+    [TestCase(14, 2, TestName = "NativeDpDispatchDrainsAndReleasesCapture")]
+    [TestCase(18, 0, TestName = "NativePmsDispatchDrainsAndReleasesCapture")]
+    public void NativeDispatchDrainsAndReleasesCapture(int buttons, int disks)
+    {
+        using var window = new FrameworkWindow();
+        var device = window.AttachJoystick(gamepad: false);
+        window.ReadStandardInput();
+        var subscribers = window.UpdateSubscriptions;
+        var batch = new List<BmsControllerEvent>(2 * buttons + disks);
+        const int frames = 96;
+        int? conventionalCount = null;
+
+        // The prime pass lets the native handler and the existing managed bridge settle before recording.
+        foreach (var enabled in new[] { false, true, true, false })
+        {
+            using var capture = enabled ? startCapture(window) : null;
+            Assert.That(window.UpdateSubscriptions, Is.EqualTo(subscribers + (enabled ? 1 : 0)));
+
+            var totalInputs = 0;
+            var maximumDepth = 0;
+            var elapsed = new TimeSpan[frames];
+            var age = new double[frames];
+            long allocated = 0;
+            for (var frame = -24; frame < frames; frame++)
+            {
+                var at = SDL_GetTicksNS();
+                for (var button = 0; button < buttons; button++)
+                {
+                    pushButton(device, (byte)button, true);
+                    pushButton(device, (byte)button, false);
+                }
+                for (var axis = 0; axis < disks; axis++)
+                {
+                    var sample = new SDL_Event { jaxis = new SDL_JoyAxisEvent
+                    {
+                        type = SDL_EventType.SDL_EVENT_JOYSTICK_AXIS_MOTION, which = device, axis = (byte)axis,
+                        value = frame % 2 == 0 ? (short)320 : (short)-320,
+                    } };
+                    Assert.That((bool)SDL_PushEvent(&sample), Is.True, SDL_GetError());
+                }
+
+                var memory = GC.GetAllocatedBytesForCurrentThread();
+                var start = Stopwatch.GetTimestamp();
+                window.Poll();
+                capture?.ReadDispatch(batch, out _);
+                if (frame >= 0)
+                {
+                    elapsed[frame] = Stopwatch.GetElapsedTime(start);
+                    allocated += GC.GetAllocatedBytesForCurrentThread() - memory;
+                    age[frame] = (SDL_GetTicksNS() - at) / 1_000_000.0;
+                    totalInputs += window.ReadStandardInput().Count;
+                }
+                else
+                    window.ReadStandardInput();
+
+                if (enabled)
+                {
+                    Assert.That(batch, Has.Count.EqualTo(2 * buttons + disks));
+                    maximumDepth = Math.Max(maximumDepth, batch.Count);
+                    batch.Clear();
+                }
+            }
+
+            conventionalCount ??= totalInputs;
+            Assert.That(totalInputs, Is.EqualTo(conventionalCount));
+            if (capture != null)
+            {
+                Assert.That(capture.DroppedCaptureEvents, Is.Zero);
+                Assert.That(capture.TryRead(out _), Is.False);
+            }
+            capture?.Dispose();
+            Assert.That(window.UpdateSubscriptions, Is.EqualTo(subscribers));
+
+            Array.Sort(elapsed);
+            Array.Sort(age);
+            var perDispatch = 2 * buttons + disks;
+            var sourceEvents = frames * perDispatch;
+            TestContext.Out.WriteLine(FormattableString.Invariant(
+                $"capture={enabled} events={sourceEvents} median_ns_per_event={elapsed[frames / 2].TotalNanoseconds / perDispatch:F1} mean_ns_per_event={elapsed.Sum(value => value.TotalNanoseconds) / sourceEvents:F1} bytes_per_event={(double)allocated / sourceEvents:F1} p95_queue_to_drain_ms={age[91]:F3} max_depth={maximumDepth} conventional={totalInputs} update_subscribers_after={window.UpdateSubscriptions}"));
+        }
     }
 
     [TestCase(4)]
@@ -623,6 +708,22 @@ public unsafe class BmsControllerSdlCaptureTest
     }
 
     [Test]
+    public void AssignmentWillNotInterceptABeforeStartQueuedPress()
+    {
+        using var window = new FrameworkWindow();
+        var device = window.AttachJoystick(gamepad: false);
+        using var capture = startCapture(window);
+
+        pushButton(device, 3, true);
+        Assert.That(capture.TryBeginAssignment((uint)device), Is.False);
+        window.Poll();
+
+        Assert.That(read(capture).Single().Isolated, Is.False);
+        Assert.That(window.ReadStandardInput().OfType<JoystickButtonInput>().Single().Entries.Single().IsPressed, Is.True);
+        Assert.That(capture.TryBeginAssignment((uint)device), Is.True);
+    }
+
+    [Test]
     public void AssignmentCloseAndDisconnectOnlyDrainPreviouslySuppressedControls()
     {
         using var window = new FrameworkWindow();
@@ -704,6 +805,88 @@ public unsafe class BmsControllerSdlCaptureTest
         capture.EndAssignment();
         window.SetAxis(selected, 0, 10000);
         Assert.That(window.ReadStandardInput().OfType<JoystickAxisInput>(), Is.Not.Empty);
+    }
+
+    [TestCase((short)0, true, true)]
+    [TestCase((short)16001, true, false)]
+    [TestCase((short)-12345, true, false)]
+    [TestCase(short.MaxValue, false, false)]
+    [TestCase((short)1, false, false)]
+    public void CalibrationStartDistinguishesZeroFromValidAbsolutePositions(short initial, bool mapped, bool canIsolate)
+    {
+        using var window = new FrameworkWindow();
+        var device = window.AttachJoystick(gamepad: mapped);
+        using var capture = startCapture(window);
+
+        window.SetAxis(device, 0, initial);
+        Assert.That(SDL_GetJoystickAxis(SDL_GetJoystickFromID(device), 0), Is.EqualTo(initial));
+        _ = read(capture);
+        window.ReadStandardInput();
+        Assert.That(capture.TryBeginAssignment((uint)device, axis: true, channel: 0), Is.EqualTo(canIsolate));
+
+        // All of these positions lie on a quantization grid that has no exact zero.
+        short[] grid = [7999, 15999, 31999, -31999, -15999, -1];
+        foreach (var position in grid)
+            window.SetAxis(device, 0, position);
+        var samples = read(capture).Where(input => input.Value != 0).ToArray();
+        Assert.That(samples.Select(input => input.Value), Is.EqualTo(grid));
+        Assert.That(samples.Select(input => input.Isolated), Is.All.EqualTo(canIsolate));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ForwardingAnArbitraryStartCalibrationToTheClientChangesTheSharedDirection(bool anotherDeviceStillHolds)
+    {
+        using var window = new FrameworkWindow();
+        var selected = window.AttachJoystick();
+        var other = window.AttachJoystick();
+        using var capture = startCapture(window);
+        var state = new InputState();
+        var handler = new IgnoredStateChanges();
+
+        window.SetAxis(selected, 0, 20000);
+        var nativeAxis = window.ReadStandardInput().OfType<JoystickAxisInput>().Last();
+        nativeAxis.Apply(state, handler);
+        if (anotherDeviceStillHolds)
+        {
+            window.SetAxis(other, 0, 25000);
+            foreach (var input in window.ReadStandardInput())
+                input.Apply(state, handler);
+        }
+
+        var axis = nativeAxis.Axes.Single().Source;
+        var direction = JoystickButton.FirstAxisPositive + (int)axis;
+        Assert.That(state.Joystick.Buttons.IsPressed(direction), Is.True);
+        Assert.That(capture.TryBeginAssignment((uint)selected, axis: true, channel: 0), Is.False);
+        Assert.That(capture.InspectAxisKeys((uint)selected, 0), Has.Length.EqualTo(2));
+
+        window.SetAxis(selected, 0, 0);
+        foreach (var input in window.ReadStandardInput())
+            input.Apply(state, handler);
+        Assert.That(read(capture).Last().Value, Is.Zero);
+        Assert.That(state.Joystick.Buttons.IsPressed(direction), Is.False);
+        Assert.That(SDL_GetJoystickAxis(SDL_GetJoystickFromID(other), 0), Is.EqualTo(anotherDeviceStillHolds ? 25000 : 0));
+    }
+
+    [TestCase((short)16001)]
+    [TestCase((short)-16001)]
+    [TestCase((short)32765)]
+    public void RawObservationMeasuresACompleteQuantizedTurnFromAnyPosition(short initial)
+    {
+        using var window = new FrameworkWindow();
+        var device = window.AttachJoystick(gamepad: false);
+        using var capture = startCapture(window);
+
+        window.SetAxis(device, 0, initial);
+        _ = read(capture);
+        for (var i = 1; i <= 8; i++)
+            window.SetAxis(device, 0, unchecked((short)(initial + 8192 * i)));
+
+        var turn = read(capture).Where(input => input.Kind == BmsControllerEventKind.Axis).ToArray();
+        Assert.That(turn.Length, Is.EqualTo(8));
+        Assert.That(turn.All(input => input.DeviceId == (uint)device && input.Value != 0 && !input.Isolated), Is.True);
+        Assert.That(BmsControllerDeviceSettings.MeasureCalibration([initial, .. turn.Select(input => input.Value)], 65536),
+            Is.EqualTo((65536, 65536)));
     }
 
     [TestCase(false)]
@@ -819,6 +1002,8 @@ public unsafe class BmsControllerSdlCaptureTest
 
         public IWindow Window => window;
 
+        public int UpdateSubscriptions => (update.GetValue(window) as Action)?.GetInvocationList().Length ?? 0;
+
         public void Poll()
         {
             poll.Invoke(window, null);
@@ -845,7 +1030,7 @@ public unsafe class BmsControllerSdlCaptureTest
 
         public void RaiseUpdate() => (update.GetValue(window) as Action)?.Invoke();
 
-        public SDL_JoystickID AttachJoystick(bool gamepad = true)
+        public SDL_JoystickID AttachJoystick(bool gamepad = true, int buttons = 24)
         {
             var description = new SDL_VirtualJoystickDesc
             {
@@ -854,7 +1039,7 @@ public unsafe class BmsControllerSdlCaptureTest
                 vendor_id = 0xabcd,
                 product_id = 0xcafe,
                 naxes = 2,
-                nbuttons = 24,
+                nbuttons = (ushort)buttons,
                 axis_mask = gamepad ? 3u : 0,
                 button_mask = gamepad ? 1u : 0,
             };

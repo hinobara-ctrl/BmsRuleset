@@ -124,7 +124,10 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
             setupId = Guid.NewGuid();
             Assert.That(config.TryUpdateControllerProfiles(_ => new(new()
             {
-                [slot.ControllerId] = new("Test controller", new() { [slot.FirmwareId] = new(new(pad.Model), []) }),
+                [slot.ControllerId] = new("Test controller", new()
+                {
+                    [slot.FirmwareId] = new(new(pad.Model), [new(BmsControllerScratchKind.Analog, 0, 65536, 65536)]),
+                }),
             }, [new(setupId, BmsLayoutVariant.Bme7K, [slot], [], [])], new()
             {
                 [BmsLayoutVariant.Bme7K] = setupId,
@@ -159,6 +162,14 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
         AddUntilStep("the selected controller's raw button saves the profile", () =>
             config.GetControllerProfiles()!.Setups.Single(setup => setup.Id == setupId).Buttons
                 .SequenceEqual(new[] { new BmsControllerButtonBinding(0, 0, BmsAction.Key1) }));
+        AddAssert("the assignment and its clear control occupy one row", () =>
+        {
+            var actions = seven.ChildrenOfType<SettingsButtonV2>().ToArray();
+            var assigned = actions.Single(button => button.Text.ToString() ==
+                BmsStrings.ControllerActionBinding(BmsStrings.ActionKey1, BmsStrings.ControllerButton(1)).ToString());
+            var clear = actions.Single(button => button.TooltipText.ToString() == BmsStrings.ControllerClearAction(BmsStrings.ActionKey1).ToString());
+            return assigned.Parent == clear.Parent && clear.Text.ToString() == BmsStrings.ControllerClear.ToString();
+        });
 
         AddStep("complete the release and close during another capture", () =>
         {
@@ -186,14 +197,24 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
         AddUntilStep("the auxiliary action is stored separately", () =>
             config.GetControllerProfiles()!.Setups.Single(setup => setup.Id == setupId).Buttons
                 .Contains(new BmsControllerButtonBinding(0, 2, BmsAction.IncreaseScrollSpeed)));
-        AddStep("restore the conventional layout and keep the controller assignment", () =>
+        AddStep("bind the calibrated disk while the physical axis rests away from zero", () =>
         {
             virtualWindow!.SetButton(selected, 2, false);
             Assert.That(virtualWindow.ReadStandardInput().OfType<JoystickButtonInput>(), Is.Empty);
+            virtualWindow.SetAxis((SDL.SDL_JoystickID)selected, 0, 16001);
+            Assert.That(virtualWindow.ReadStandardInput().OfType<JoystickAxisInput>(), Is.Not.Empty);
+            bindingButton(BmsStrings.ActionScratch)!.Action();
+            Assert.That(virtualWindow.ReadStandardInput(), Is.Empty);
+            Assert.That(config.GetControllerProfiles()!.Setups.Single(setup => setup.Id == setupId).Scratch,
+                Is.EqualTo(new[] { new BmsControllerScratchBinding(0, 0, BmsAction.Scratch) }));
+        });
+        AddStep("restore the conventional layout and keep the controller assignment", () =>
+        {
             panel.Show();
             var keyboard = panel.ChildrenOfType<BmsControllerSettingsIntegration.BindingGroup>().Single(candidate => candidate.FilterTerms.Single().ToString() == "Keyboard");
             keyboard.Body.Children.OfType<VariantBindingsSubsection>().ElementAt(2).ChildrenOfType<ResetButton>().Single().Action();
             Assert.That(config.GetControllerProfiles()!.Setups.Single(setup => setup.Id == setupId).Buttons.Length, Is.EqualTo(2));
+            Assert.That(config.GetControllerProfiles()!.Setups.Single(setup => setup.Id == setupId).Scratch, Has.Length.EqualTo(1));
         });
         AddStep("restore the controller layout and preserve conventional Realm bindings", () =>
         {
@@ -224,17 +245,20 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
         BmsControllerSlot bms = default;
         BmsControllerSlot pms = default;
         SDL.SDL_JoystickID selected = default;
+        SDL.SDL_JoystickID pmsDevice = default;
         AddUntilStep("settings loaded", () => Game.Settings.IsLoaded);
-        AddStep("seed one two-disk profile and an offline PMS profile", () =>
+        AddStep("seed one two-disk profile and one PMS profile with a different shape", () =>
         {
             virtualWindow = new BmsControllerSdlCaptureTest.FrameworkWindow();
             selected = virtualWindow.AttachJoystick();
+            pmsDevice = virtualWindow.AttachJoystick(gamepad: false, buttons: 18);
             testHost = Game.Dependencies.Get<GameHost>();
             originalWindow = testHost.Window;
             typeof(GameHost).GetProperty(nameof(GameHost.Window))!.SetValue(testHost, virtualWindow.Window);
             config = (BmsRulesetConfigManager)Game.Dependencies.Get<IRulesetConfigCache>().GetConfigFor(new BmsRuleset())!;
             using var probe = BmsControllerCapture.TryStart(virtualWindow.Window)!;
             var pad = probe.SnapshotDevices().Single(item => item.Id == (uint)selected);
+            var pmsPad = probe.SnapshotDevices().Single(item => item.Id == (uint)pmsDevice);
             bms = new(Guid.NewGuid(), Guid.NewGuid());
             pms = new(Guid.NewGuid(), Guid.NewGuid());
             Assert.That(config.TryUpdateControllerProfiles(_ => new(new()
@@ -244,7 +268,7 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
                     [bms.FirmwareId] = new(new(pad.Model, Axes: 2, Buttons: 24),
                         [new(BmsControllerScratchKind.Analog, 0), new(BmsControllerScratchKind.Analog, 1, 256, 500, 27, true)]),
                 }, Pms: false),
-                [pms.ControllerId] = new("PMS", new() { [pms.FirmwareId] = new(new("pms"), []) }, Pms: true),
+                [pms.ControllerId] = new("PMS", new() { [pms.FirmwareId] = new(new(pmsPad.Model, Axes: 2, Buttons: 18), []) }, Pms: true),
             }, [], [])), Is.True);
             config.SetValue(BmsRulesetSetting.ControllerSupportEnabled, true);
             Game.Settings.Show();
@@ -252,6 +276,18 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
         AddUntilStep("physical panel is ready", () => (device = Game.Settings.ChildrenOfType<BmsControllerDeviceSettings>().SingleOrDefault()!)?.IsLoaded == true);
         AddStep("show the physical controller", () => Game.Settings.SectionsContainer.ScrollTo(device));
         AddStep("start the physical monitor", () => button(BmsStrings.ControllerMonitor).Action());
+        AddAssert("the known DP controller is selected from two connected devices", () => monitoredDevice() == (uint)selected);
+        AddStep("move an uncalibrated axis", () =>
+        {
+            virtualWindow!.SetAxis(selected, 0, 16000);
+            virtualWindow.SetAxis(selected, 0, 12000);
+        });
+        AddUntilStep("the uncalibrated axis only displays raw values", () => hadReading(BmsStrings.ControllerAxisRawReading(1, 12000)));
+        AddStep("return the calibration channel to its neutral position", () =>
+        {
+            virtualWindow!.SetAxis(selected, 0, 0);
+            virtualWindow.ReadStandardInput();
+        });
         AddStep("start one-turn calibration", () => button(BmsStrings.ControllerCalibrate).Action());
         AddStep("rotate a complete signed circular axis", () =>
         {
@@ -267,10 +303,68 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
             Assert.That(disks[1], Is.EqualTo(new BmsControllerDisk(BmsControllerScratchKind.Analog, 1, 256, 500, 27, true)));
             return true;
         });
+        AddStep("cross the signed axis wrap in the positive direction", () =>
+        {
+            virtualWindow!.SetAxis(selected, 0, short.MaxValue);
+            virtualWindow.SetAxis(selected, 0, short.MinValue);
+        });
+        AddUntilStep("the monitor reports a short positive movement across the wrap", () =>
+            hadReading(BmsStrings.ControllerAxisReading(1, short.MinValue, 1)));
+        AddStep("alternate between independent calibrated channels", () =>
+        {
+            virtualWindow!.SetAxis(selected, 1, 20);
+            virtualWindow.SetAxis(selected, 0, -32700);
+        });
+        AddUntilStep("the first sample after switching axis has no inherited direction", () =>
+            hadReading(BmsStrings.ControllerAxisRawReading(1, -32700)));
+        AddStep("return to neutral before trying another calibration", () => virtualWindow!.SetAxis(selected, 0, 0));
+        AddStep("overflow the same production capture queue during calibration", () =>
+        {
+            button(BmsStrings.ControllerCalibrate).Action();
+            virtualWindow!.PushTrace(Enumerable.Range(1, 4100).Select(i =>
+                new BmsControllerEvent(BmsControllerEventKind.Axis, (uint)selected, 0, 0, (short)i)));
+        });
+        AddUntilStep("overflow disables the monitor and leaves the previous calibration intact", () =>
+            device.ChildrenOfType<SettingsButtonV2>().Any(control => control.Text.ToString() == BmsStrings.ControllerMonitor.ToString())
+            && config.GetControllerProfiles()!.GetFirmware(bms).Disks[0].UnitsPerTurn == 65536);
+        AddStep("reopen monitoring after overflow", () => button(BmsStrings.ControllerMonitor).Action());
+        AddStep("select the other disk and enter independently verified SDL units", () =>
+            device.ChildrenOfType<SettingsDropdown<int>>().First().Current.Value = 1);
+        AddStep("store a measurement for the already known second disk period", () =>
+            device.ChildrenOfType<SettingsNumberBox>().Single(control => control.LabelText.ToString() == BmsStrings.ControllerUnitsPerTurn.ToString())
+                .Current.Value = 640);
+        AddAssert("manual calibration updates the second disc only", () =>
+        {
+            var disks = config.GetControllerProfiles()!.GetFirmware(bms).Disks;
+            return disks[0].Period == 65536 && disks[0].UnitsPerTurn == 65536
+                && disks[1].Period == 256 && disks[1].UnitsPerTurn == 640;
+        });
         AddStep("select PMS", () => device.ChildrenOfType<SettingsDropdown<BmsControllerSlot>>().Single().Current.Value = pms);
         AddAssert("PMS shows no scratch controls", () => !device.ChildrenOfType<SettingsDropdown<BmsControllerScratchKind>>().Any()
             && !device.ChildrenOfType<SettingsItemV2>().Any());
+        AddAssert("switching profiles selects the known PMS device", () => monitoredDevice() == (uint)pmsDevice);
+        AddStep("disconnect the PMS device", () => virtualWindow!.DetachJoystick(pmsDevice));
+        AddUntilStep("an unrelated DP controller does not replace the missing PMS instance", () => monitoredDevice() == 0);
+        AddStep("reconnect the PMS device", () => pmsDevice = virtualWindow!.AttachJoystick(gamepad: false, buttons: 18));
+        AddUntilStep("the profile resolves the replacement SDL instance", () => monitoredDevice() == (uint)pmsDevice);
+        AddStep("clear the intentionally pending raw edge from the forced overflow", () =>
+            virtualWindow!.PushTrace([new(BmsControllerEventKind.Axis, (uint)selected, 0)]));
+        for (var cycle = 1; cycle <= 3; cycle++)
+        {
+            AddStep($"close settings with monitor active ({cycle})", () => Game.Settings.Hide());
+            AddUntilStep($"no native update subscriber remains ({cycle})", () => virtualWindow!.UpdateSubscriptions == 0);
+            AddStep($"reopen settings ({cycle})", () => Game.Settings.Show());
+            AddUntilStep($"monitor is inactive after reopening ({cycle})", () =>
+                device.ChildrenOfType<SettingsButtonV2>().Any(control => control.Text.ToString() == BmsStrings.ControllerMonitor.ToString()));
+            AddStep($"start monitoring again ({cycle})", () => button(BmsStrings.ControllerMonitor).Action());
+            AddAssert($"only one monitor subscriber is active ({cycle})", () => virtualWindow!.UpdateSubscriptions == 1);
+        }
         AddStep("close settings and restore the host", () => { Game.Settings.Hide(); RestoreTestWindow(); });
+
+        uint monitoredDevice() => device.ChildrenOfType<SettingsDropdown<BmsControllerDevice>>().Single().Current.Value.Id;
+
+        bool hadReading(osu.Framework.Localisation.LocalisableString expected) =>
+            device.ChildrenOfType<osu.Game.Graphics.Sprites.OsuSpriteText>().Any(text => text.Text.ToString() == expected.ToString());
 
         SettingsButtonV2 button(osu.Framework.Localisation.LocalisableString label) => device.ChildrenOfType<SettingsButtonV2>()
             .Single(control => control.Text.ToString() == label.ToString());

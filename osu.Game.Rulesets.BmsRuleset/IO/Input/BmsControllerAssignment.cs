@@ -10,7 +10,7 @@ using static SDL.SDL3;
 
 namespace osu.Game.Rulesets.BmsRuleset.IO.Input;
 
-internal sealed unsafe class BmsControllerAssignment(uint device, bool axis, byte? channel)
+internal sealed unsafe class BmsControllerAssignment(uint device, bool axis, byte? channel, bool requireNeutral)
 {
     internal uint Device { get; } = device;
     private byte? selected = channel;
@@ -50,12 +50,12 @@ internal sealed unsafe class BmsControllerAssignment(uint device, bool axis, byt
         }).ToArray();
     }
 
-    internal static BmsControllerAssignment? Create(bool sdl3, uint id, bool axis, byte? channel)
+    internal static BmsControllerAssignment? Create(bool sdl3, uint id, bool axis, byte? channel, bool requireNeutral)
     {
         if (axis && channel == null)
             return null;
 
-        var assignment = new BmsControllerAssignment(id, axis, channel);
+        var assignment = new BmsControllerAssignment(id, axis, channel, requireNeutral);
         return (sdl3 ? assignment.loadSdl3(axis, channel) : assignment.loadSdl2(axis, channel)) ? assignment : null;
     }
 
@@ -67,7 +67,7 @@ internal sealed unsafe class BmsControllerAssignment(uint device, bool axis, byt
             return false;
         if (isAxis)
         {
-            if (channel is not { } index || index >= SDL_GetNumJoystickAxes(joystick) || SDL_GetJoystickAxis(joystick, index) != 0)
+            if (channel is not { } index || index >= SDL_GetNumJoystickAxes(joystick) || requireNeutral && SDL_GetJoystickAxis(joystick, index) != 0)
                 return false;
         }
         else
@@ -97,7 +97,7 @@ internal sealed unsafe class BmsControllerAssignment(uint device, bool axis, byt
             if (binding.output_type != inputType)
                 return false;
             var output = isAxis ? (int)binding.output.axis.axis : (int)binding.output.button;
-            if (isAxis && SDL_GetGamepadAxis(gamepad, binding.output.axis.axis) != 0)
+            if (isAxis && requireNeutral && SDL_GetGamepadAxis(gamepad, binding.output.axis.axis) != 0)
                 return false;
             if (!addMapping(output, raw))
                 return false;
@@ -125,7 +125,7 @@ internal sealed unsafe class BmsControllerAssignment(uint device, bool axis, byt
             return false;
         if (isAxis)
         {
-            if (channel is not { } index || index >= Sdl2.SDL_JoystickNumAxes(joystick) || Sdl2.SDL_JoystickGetAxis(joystick, index) != 0)
+            if (channel is not { } index || index >= Sdl2.SDL_JoystickNumAxes(joystick) || requireNeutral && Sdl2.SDL_JoystickGetAxis(joystick, index) != 0)
                 return false;
         }
         else
@@ -150,7 +150,7 @@ internal sealed unsafe class BmsControllerAssignment(uint device, bool axis, byt
         {
             var binding = Sdl2.SDL_GameControllerGetBindForAxis(gamepad, (Sdl2.SDL_GameControllerAxis)i);
             if (binding.bindType == type && (channel == null || channel == binding.value.axis)
-                && (!isAxis || Sdl2.SDL_GameControllerGetAxis(gamepad, (Sdl2.SDL_GameControllerAxis)i) != 0 || !addMapping(i, binding.value.axis)))
+                && (!isAxis || requireNeutral && Sdl2.SDL_GameControllerGetAxis(gamepad, (Sdl2.SDL_GameControllerAxis)i) != 0 || !addMapping(i, binding.value.axis)))
                 return false;
         }
 

@@ -894,10 +894,15 @@ public static class BmsStrings
     public static LocalisableString ControllerProfile => get("controller_profile");
     public static LocalisableString ControllerPlayer(int side) => get("controller_player", side);
     public static LocalisableString ControllerFirmwareName(LocalisableString name, int mode) => get("controller_firmware_name", name, mode);
+    public static LocalisableString ControllerProfileIdentifier(LocalisableString name, string id) => get("controller_profile_identifier", name, id);
     public static LocalisableString ControllerConnectionName(LocalisableString name, int index) => get("controller_connection_name", name, index);
     public static LocalisableString ControllerAxis(int axis) => get("controller_axis", axis);
     public static LocalisableString ControllerAxisLabel => get("controller_axis_label");
     public static LocalisableString ControllerAxisReading(int axis, int value, int direction) => get("controller_axis_reading", axis, value, direction);
+    public static LocalisableString ControllerAxisRawReading(int axis, int value) => get("controller_axis_raw_reading", axis, value);
+    public static LocalisableString ControllerUnitsPerTurn => get("controller_units_per_turn");
+    public static LocalisableString ControllerUnitsPerTurnHint => get("controller_units_per_turn_hint");
+    public static LocalisableString ControllerClear => get("controller_clear");
     public static LocalisableString ControllerButton(int button) => get("controller_button", button);
     public static LocalisableString ControllerButtonJoin(LocalisableString first, LocalisableString second) => get("controller_button_join", first, second);
     public static LocalisableString ControllerButtonReading(int button, LocalisableString state) => get("controller_button_reading", button, state);
@@ -909,7 +914,6 @@ public static class BmsStrings
     public static LocalisableString ControllerCancel => get("controller_cancel");
     public static LocalisableString ControllerConflict => get("controller_conflict");
     public static LocalisableString ControllerPressButton => get("controller_press_button");
-    public static LocalisableString ControllerMoveDisk => get("controller_move_disk");
     public static LocalisableString ControllerConnected => get("controller_connected");
     public static LocalisableString ControllerDisconnected => get("controller_disconnected");
     public static LocalisableString ControllerMonitor => get("controller_monitor");

@@ -34,6 +34,11 @@ internal sealed record BmsControllerProfiles(Dictionary<Guid, BmsPhysicalControl
 {
     internal BmsControllerFirmware GetFirmware(BmsControllerSlot slot) => Controllers[slot.ControllerId].Firmware[slot.FirmwareId];
 
+    internal BmsControllerSlot[] GetSlots() => Controllers
+        .SelectMany(controller => controller.Value.Firmware.Keys.Select(mode => new BmsControllerSlot(controller.Key, mode))).ToArray();
+
+    internal BmsControllerBindings CreateRegistry(BmsControllerSlot[] slots) => new(slots.Select(slot => GetFirmware(slot).Identity).ToArray());
+
     internal BmsControllerProfile GetBindings(BmsControllerSetup setup) =>
         new(setup.Devices.Select(slot => GetFirmware(slot).Identity).ToArray(), setup.Buttons);
 

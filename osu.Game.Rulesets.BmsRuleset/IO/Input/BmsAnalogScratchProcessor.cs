@@ -62,16 +62,12 @@ internal sealed class BmsAnalogScratchProcessor
         if (!old.HasValue)
             return;
 
-        var delta = (position - old.Value) % period;
-        var twiceMagnitude = Math.Abs(delta) * 2;
-        if (twiceMagnitude == period)
+        if (CircularStep(old.Value, position, period) is not { } delta)
         {
             clear(timestamp, output);
             return;
         }
 
-        if (twiceMagnitude > period)
-            delta -= Math.Sign(delta) * period;
         if (delta == 0)
             return;
 
@@ -101,6 +97,13 @@ internal sealed class BmsAnalogScratchProcessor
             clear(timestamp, output);
             press(timestamp, opposite, output);
         }
+    }
+
+    internal static int? CircularStep(short previous, short current, int period)
+    {
+        var delta = (current - previous) % period;
+        var twiceMagnitude = Math.Abs(delta) * 2;
+        return twiceMagnitude == period ? null : twiceMagnitude > period ? delta - Math.Sign(delta) * period : delta;
     }
 
     // The caller must feed every sample through this time before advancing the idle deadline.

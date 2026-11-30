@@ -157,13 +157,19 @@ public partial class BmsInputManager(RulesetInfo ruleset, int variant)
         protected override Drawable PropagatePressed(IEnumerable<Drawable> drawables, InputState state, BmsAction pressed,
                                                      float scrollAmount = 0, bool isPrecise = false, bool repeat = false)
         {
-            if (!PressedActions.Contains(pressed))
+            if ((owner.controllers != null || owner.ControllerActionTime.HasValue) && !PressedActions.Contains(pressed))
                 owner.lastActionTime = owner.ControllerActionTime ?? owner.Time.Current;
             return base.PropagatePressed(drawables, state, pressed, scrollAmount, isPrecise, repeat);
         }
 
         protected override void PropagateReleased(IEnumerable<Drawable> drawables, InputState state, BmsAction released)
         {
+            if (owner.controllers == null && !owner.ControllerActionTime.HasValue)
+            {
+                base.PropagateReleased(drawables, state, released);
+                return;
+            }
+
             if (owner.controllers?.Holds(released) == true)
                 return;
 

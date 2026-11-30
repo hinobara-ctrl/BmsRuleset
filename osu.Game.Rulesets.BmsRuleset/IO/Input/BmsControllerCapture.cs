@@ -135,12 +135,18 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
         }
     }
 
-    internal bool TryBeginAssignment(uint device, bool axis = false, byte? channel = null)
+    internal bool TryBeginAssignment(uint device, bool axis = false, byte? channel = null) =>
+        prepareAssignment(device, axis, channel, activate: true) != null;
+
+    internal InputKey[] InspectAxisKeys(uint device, byte channel) =>
+        prepareAssignment(device, axis: true, channel, activate: false)?.ConventionalKeys(channel, sdl3) ?? [];
+
+    private BmsControllerAssignment? prepareAssignment(uint device, bool axis, byte? channel, bool activate)
     {
         lock (sessionGate)
         {
             if (!ReferenceEquals(active, this) || stopped || IsFaulted)
-                return false;
+                return null;
 
             try
             {
@@ -151,12 +157,12 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
                 try
                 {
                     // Do not take ownership of an edge queued before the assignment started.
-                    var next = hasPendingJoystickEvents() ? null : BmsControllerAssignment.Create(sdl3, device, axis, channel);
-                    lock (queueGate)
-                    {
-                        assignment = next;
-                        return next != null;
-                    }
+                    var next = activate && hasPendingJoystickEvents() ? null
+                        : BmsControllerAssignment.Create(sdl3, device, axis, channel, requireNeutral: activate);
+                    if (activate)
+                        lock (queueGate)
+                            assignment = next;
+                    return next;
                 }
                 finally
                 {
@@ -168,9 +174,10 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
             }
             catch (Exception exception)
             {
-                EndAssignment();
-                BmsLogger.Error(exception, "Failed to isolate the BMS controller assignment.");
-                return false;
+                if (activate)
+                    EndAssignment();
+                BmsLogger.Error(exception, "Failed to prepare the BMS controller assignment.");
+                return null;
             }
         }
     }
@@ -439,6 +446,13 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
         BmsLogger.Error(exception, "BMS controller capture stopped after an input error.");
     }
 
+    private void invalidateDevice(uint id)
+    {
+        pendingReleases.RemoveWhere(edge => edge.Device == id);
+        if (assignment?.Device == id)
+            assignment = null;
+    }
+
     private static bool dispatch(object window, BmsControllerEvent input, bool gamepad = false, bool remapped = false)
     {
         lock (queueGate)
@@ -451,11 +465,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
             if (input.DeviceId is { } id)
             {
                 if (input.Kind == BmsControllerEventKind.Disconnected || remapped)
-                {
-                    capture.pendingReleases.RemoveWhere(edge => edge.Device == id);
-                    if (capture.assignment?.Device == id)
-                        capture.assignment = null;
-                }
+                    capture.invalidateDevice(id);
                 else if (input.Kind is BmsControllerEventKind.Button or BmsControllerEventKind.Axis)
                 {
                     var axis = input.Kind == BmsControllerEventKind.Axis;

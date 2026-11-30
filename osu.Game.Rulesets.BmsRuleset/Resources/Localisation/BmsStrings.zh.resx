@@ -479,10 +479,15 @@
   <data name="controller_profile" xml:space="preserve"><value>控制器配置</value></data>
   <data name="controller_player" xml:space="preserve"><value>玩家 {0}</value></data>
   <data name="controller_firmware_name" xml:space="preserve"><value>{0} · 固件 {1}</value></data>
+  <data name="controller_profile_identifier" xml:space="preserve"><value>{0} · {1}</value></data>
   <data name="controller_connection_name" xml:space="preserve"><value>{0} · 连接 {1}</value></data>
   <data name="controller_axis" xml:space="preserve"><value>轴 {0}</value></data>
   <data name="controller_axis_label" xml:space="preserve"><value>搓盘轴</value></data>
   <data name="controller_axis_reading" xml:space="preserve"><value>轴 {0} · 值 {1} · 方向 {2:+0;-0;0}</value></data>
+  <data name="controller_axis_raw_reading" xml:space="preserve"><value>轴 {0} · 原始值 {1}</value></data>
+  <data name="controller_units_per_turn" xml:space="preserve"><value>每物理转一圈的 SDL 单位数</value></data>
+  <data name="controller_clear" xml:space="preserve"><value>清除</value></data>
+  <data name="controller_units_per_turn_hint" xml:space="preserve"><value>仅当此固件模式的数值有测量或文档依据时填写。请输入物理转一圈时报告的 SDL 单位数。</value></data>
   <data name="controller_button" xml:space="preserve"><value>按键 {0}</value></data>
   <data name="controller_button_join" xml:space="preserve"><value>{0}、{1}</value></data>
   <data name="controller_button_reading" xml:space="preserve"><value>按键 {0} · {1}</value></data>
@@ -494,7 +499,6 @@
   <data name="controller_cancel" xml:space="preserve"><value>取消分配</value></data>
   <data name="controller_conflict" xml:space="preserve"><value>此按钮已分配给此配置中的其他操作。</value></data>
   <data name="controller_press_button" xml:space="preserve"><value>请按下控制器上的一个按钮。</value></data>
-  <data name="controller_move_disk" xml:space="preserve"><value>请转动所选搓盘。</value></data>
   <data name="controller_connected" xml:space="preserve"><value>控制器已连接</value></data>
   <data name="controller_disconnected" xml:space="preserve"><value>控制器已断开</value></data>
   <data name="controller_monitor" xml:space="preserve"><value>监视输入</value></data>

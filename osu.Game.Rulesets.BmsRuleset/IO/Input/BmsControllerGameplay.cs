@@ -10,8 +10,7 @@ internal sealed class BmsControllerGameplay(BmsControllerCapture capture, BmsCon
                                            BmsLayoutVariant variant, BmsInputManager input) : IDisposable
 {
     private readonly BmsControllerSetup[] setups = profiles.Setups.Where(setup => setup.Variant == variant).ToArray();
-    private readonly BmsControllerSlot[] modes = profiles.Controllers
-        .SelectMany(controller => controller.Value.Firmware.Keys.Select(mode => new BmsControllerSlot(controller.Key, mode))).ToArray();
+    private readonly BmsControllerSlot[] modes = profiles.GetSlots();
     private BmsControllerBindings? registry;
     private BmsControllerSetup? setup;
     private BmsControllerBindings? bindings;
@@ -108,12 +107,11 @@ internal sealed class BmsControllerGameplay(BmsControllerCapture capture, BmsCon
 
     private void refreshDevices(Dictionary<BmsControllerSlot, uint> identified)
     {
-        registry ??= new BmsControllerBindings(variant, new(modes.Select(mode => profiles.GetFirmware(mode).Identity).ToArray(), []));
+        registry ??= profiles.CreateRegistry(modes);
         var devices = capture.SnapshotDevices();
         foreach (var mode in identified.Keys.Where(mode => devices.All(device => device.Id != identified[mode])).ToArray())
             identified.Remove(mode);
-        registry.UpdateDevices(devices, Enumerable.Range(0, modes.Length).Where(index => identified.ContainsKey(modes[index]))
-            .ToDictionary(index => index, index => identified[modes[index]]));
+        registry.UpdateDevices(devices, modes, identified);
 
         uint? deviceFor(BmsControllerSlot slot) => registry.GetDevice(Array.IndexOf(modes, slot));
         bool complete(BmsControllerSetup candidate) => candidate.Devices.Length > 0 && candidate.Devices.All(slot => deviceFor(slot).HasValue);

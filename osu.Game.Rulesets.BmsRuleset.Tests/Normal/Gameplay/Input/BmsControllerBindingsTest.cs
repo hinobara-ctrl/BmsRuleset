@@ -14,11 +14,58 @@ using osu.Game.Input.Bindings;
 using osu.Game.Rulesets.BmsRuleset.BmsParser;
 using osu.Game.Rulesets.BmsRuleset.Gameplay.Configuration;
 using osu.Game.Rulesets.BmsRuleset.IO.Input;
+using osu.Game.Rulesets.BmsRuleset.UI.Settings;
 
 namespace osu.Game.Rulesets.BmsRuleset.Tests.Normal.Gameplay.Input;
 
 public partial class BmsControllerBindingsTest
 {
+    [Test]
+    public void IdenticalProfileLabelsIncludePersistentIdentifiersAndHandleShortPrefixCollisions()
+    {
+        var left = Guid.Parse("11AABBCC-0000-0000-0000-000000000001");
+        var right = Guid.Parse("FEFF2233-0000-0000-0000-000000000001");
+        var collision = Guid.Parse("11AABBCC-0000-0000-0000-000000000002");
+        var mode = Guid.Parse("12345678-0000-0000-0000-000000000000");
+        var twin = new BmsPhysicalController("Same pad", new() { [mode] = new(new("same"), []) });
+        var profiles = new BmsControllerProfiles(new() { [left] = twin, [right] = twin }, [], []);
+
+        string label(Guid controller) => BmsControllerSettingsSection.ProfileName(profiles, new(controller, mode)).ToString();
+
+        Assert.That(label(left), Is.EqualTo("Same pad · 11aabbcc"));
+        Assert.That(label(right), Is.EqualTo("Same pad · feff2233"));
+        profiles.Controllers.Add(collision, twin);
+        Assert.That(label(left), Is.EqualTo("Same pad · 11aabbcc000000000000000000000001"));
+        Assert.That(label(collision), Is.EqualTo("Same pad · 11aabbcc000000000000000000000002"));
+    }
+
+    [Test]
+    public void CalibrationOnlyInfersTheFullRangeFromAnObservedEndpointCrossing()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, 16000, 32767, -32768, -16000, 0], null),
+                Is.EqualTo((65536, 65536)));
+            Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, 16000, 32760, -32760, -16000, 0], null), Is.Null);
+            Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, 16000, 32767, 20000, -5000, -32768, -16000, 0], null), Is.Null);
+        });
+    }
+
+    [Test]
+    public void CalibrationMeasuresNetTravelWithAKnownPeriod()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, 200, 450, 650, 850, 0], 1024), Is.EqualTo((1024, 1024)));
+            Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, 200, 400, 512], 1024), Is.EqualTo((1024, 512)));
+            Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, 300, 600, 900, 0, 300, 600, 900, 0], 1024), Is.EqualTo((1024, 2048)));
+            Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, 300, 200, 400, 600, 800, 0], 1024), Is.EqualTo((1024, 1024)));
+            Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, 512], 1024), Is.Null);
+            Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, 80, 0], 256), Is.Null);
+            Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, -90, 70, 0], 256), Is.EqualTo((256, 256)));
+        });
+    }
+
     private static readonly BmsAction[] pms_actions =
     [
         BmsAction.PmsKey1, BmsAction.PmsKey2, BmsAction.PmsKey3, BmsAction.PmsKey4, BmsAction.PmsKey5,

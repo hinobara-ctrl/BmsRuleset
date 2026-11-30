@@ -482,10 +482,15 @@
   <data name="controller_profile" xml:space="preserve"><value>Controller profile</value></data>
   <data name="controller_player" xml:space="preserve"><value>Player {0}</value></data>
   <data name="controller_firmware_name" xml:space="preserve"><value>{0} · Firmware {1}</value></data>
+  <data name="controller_profile_identifier" xml:space="preserve"><value>{0} · {1}</value></data>
   <data name="controller_connection_name" xml:space="preserve"><value>{0} · Connection {1}</value></data>
   <data name="controller_axis" xml:space="preserve"><value>Axis {0}</value></data>
   <data name="controller_axis_label" xml:space="preserve"><value>Scratch axis</value></data>
   <data name="controller_axis_reading" xml:space="preserve"><value>Axis {0} · value {1} · direction {2:+0;-0;0}</value></data>
+  <data name="controller_axis_raw_reading" xml:space="preserve"><value>Axis {0} · raw value {1}</value></data>
+  <data name="controller_units_per_turn" xml:space="preserve"><value>SDL units per physical turn</value></data>
+  <data name="controller_clear" xml:space="preserve"><value>Clear</value></data>
+  <data name="controller_units_per_turn_hint" xml:space="preserve"><value>Enter this value only if it was measured or documented for this firmware mode. Use reported SDL units for one physical turn.</value></data>
   <data name="controller_button" xml:space="preserve"><value>Button {0}</value></data>
   <data name="controller_button_join" xml:space="preserve"><value>{0}, {1}</value></data>
   <data name="controller_button_reading" xml:space="preserve"><value>Button {0} · {1}</value></data>
@@ -497,7 +502,6 @@
   <data name="controller_cancel" xml:space="preserve"><value>Cancel assignment</value></data>
   <data name="controller_conflict" xml:space="preserve"><value>This button is already assigned to another action in this profile.</value></data>
   <data name="controller_press_button" xml:space="preserve"><value>Press a button on the controller.</value></data>
-  <data name="controller_move_disk" xml:space="preserve"><value>Move the selected scratch disk.</value></data>
   <data name="controller_connected" xml:space="preserve"><value>Controller connected</value></data>
   <data name="controller_disconnected" xml:space="preserve"><value>Controller disconnected</value></data>
   <data name="controller_monitor" xml:space="preserve"><value>Monitor inputs</value></data>

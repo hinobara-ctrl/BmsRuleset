@@ -2,9 +2,14 @@ using System;
 using System.Linq;
 using System.Collections.Generic;
 using osu.Framework.Allocation;
+using osu.Framework.Graphics;
+using osu.Framework.Graphics.Containers;
+using osu.Framework.Input.Bindings;
 using osu.Game.Database;
 using osu.Game.Input.Bindings;
 using osu.Framework.Localisation;
+using osu.Game.Overlays;
+using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.Settings.Sections.Input;
 using osu.Game.Rulesets.BmsRuleset.BmsParser;
 using osu.Game.Rulesets.BmsRuleset.Gameplay.Configuration;
@@ -47,7 +52,7 @@ internal sealed partial class BmsControllerVariantSettings(
         }
 
         var chosen = profiles.Setups.FirstOrDefault(setup => setup.Id == profiles.Selected.GetValueOrDefault(variant));
-        var available = Slots(profiles).ToArray();
+        var available = profiles.GetSlots();
         var first = chosen?.Devices.FirstOrDefault() ?? default;
         var second = chosen?.Devices.LastOrDefault() ?? default;
         AddChoices(doublePlay ? BmsStrings.ControllerPlayer(1) : BmsStrings.ControllerProfile,
@@ -64,19 +69,46 @@ internal sealed partial class BmsControllerVariantSettings(
             {
                 var disk = scratchFor(profiles, chosen, action);
                 var buttons = chosen.Buttons.Where(binding => binding.Action == action).Select(binding => BmsStrings.ControllerButton(binding.Button + 1)).ToArray();
-                var label = disk is { } analog && chosen.Scratch.Any(binding => binding.Action == forward(action)) ? BmsStrings.ControllerAxis(analog.Axis + 1)
+                var mappedAxis = disk is { } calibrated && chosen.Scratch.Any(binding => binding.Action == forward(action))
+                    ? calibrated.Axis : (byte?)null;
+                var label = mappedAxis is { } axis ? BmsStrings.ControllerAxis(axis + 1)
                     : buttons.Length > 0 ? buttons.Aggregate(BmsStrings.ControllerButtonJoin) : BmsStrings.ControllerUnassigned;
-                AddButton(BmsStrings.ControllerActionBinding(ActionName(action), label), () => assign(profiles, chosen, action));
-                if (buttons.Length > 0 || disk != null && chosen.Scratch.Any(binding => binding.Action == forward(action)))
-                    AddButton(BmsStrings.ControllerClearAction(ActionName(action)), () =>
+                var assigned = buttons.Length > 0 || mappedAxis.HasValue;
+                var bind = new SettingsButtonV2
+                {
+                    Text = BmsStrings.ControllerActionBinding(ActionName(action), label),
+                    Action = () => assign(profiles, chosen, action),
+                    Width = assigned ? 0.78f : 1,
+                    Height = 34,
+                    Padding = default,
+                };
+                var row = new FillFlowContainer
+                {
+                    RelativeSizeAxes = Axes.X,
+                    AutoSizeAxes = Axes.Y,
+                    Direction = FillDirection.Horizontal,
+                    Padding = SettingsPanel.CONTENT_PADDING,
+                    Child = bind,
+                };
+                if (assigned)
+                    row.Add(new SettingsButtonV2
                     {
-                        Stop();
-                        update(chosen.Id, setup => setup with
+                        Text = BmsStrings.ControllerClear,
+                        TooltipText = BmsStrings.ControllerClearAction(ActionName(action)),
+                        Width = 0.22f,
+                        Height = bind.Height,
+                        Padding = new MarginPadding { Left = 4 },
+                        Action = () =>
                         {
-                            Buttons = setup.Buttons.Where(binding => binding.Action != action).ToArray(),
-                            Scratch = setup.Scratch.Where(binding => binding.Action != forward(action)).ToArray(),
-                        });
+                            Stop();
+                            update(chosen.Id, setup => setup with
+                            {
+                                Buttons = setup.Buttons.Where(binding => binding.Action != action).ToArray(),
+                                Scratch = setup.Scratch.Where(binding => binding.Action != forward(action)).ToArray(),
+                            });
+                        },
                     });
+                Add(row);
             }
             Add(new ResetButton
             {
@@ -150,25 +182,30 @@ internal sealed partial class BmsControllerVariantSettings(
         }
 
         var slot = slotFor(setup, action);
-        var disk = scratchFor(profiles, setup, action);
+        if (scratchFor(profiles, setup, action) is { } disk)
+        {
+            var conflict = false;
+            if (Start(static _ => { }))
+            {
+                if (Connected(profiles, setup.Devices[slot]) is { } device)
+                    conflict = hasConventionalConflict(Capture!.InspectAxisKeys(device, disk.Axis));
+                Stop();
+            }
+
+            update(setup.Id, current => current with { Scratch = [.. current.Scratch.Where(binding => binding.Action != forward(action)
+                 && (binding.DeviceSlot != slot || binding.Disk != disk.Index)), new(slot, disk.Index, forward(action))] });
+            Status.Text = conflict ? BmsStrings.ControllerConventionalConflict : BmsStrings.ControllerAssigned;
+            return;
+        }
+
         if (!Start(input =>
         {
             if (!input.Isolated || input.Value == 0)
                 return;
             var keys = Capture!.GetAssignmentKeys(input.Channel);
-            var conventionalConflict = keys.Length > 0 && realm?.Run(store => store.All<RealmKeyBinding>()
-                .Where(binding => binding.RulesetName == null || (binding.RulesetName == Constant.SHORT_NAME && binding.Variant == (int)variant))
-                .AsEnumerable().Any(binding => binding.KeyCombination.Keys.Any(keys.Contains))) == true;
+            var conventionalConflict = hasConventionalConflict(keys);
             Stop();
             var saved = conventionalConflict ? BmsStrings.ControllerConventionalConflict : BmsStrings.ControllerAssigned;
-            if (disk is { } analog)
-            {
-                update(setup.Id, current => current with { Scratch = [.. current.Scratch.Where(binding => binding.Action != forward(action)
-                     && (binding.DeviceSlot != slot || binding.Disk != analog.Index)), new(slot, analog.Index, forward(action))] });
-                Status.Text = saved;
-                return;
-            }
-
             if (setup.Buttons.Any(binding => binding.DeviceSlot == slot && binding.Button == input.Channel && binding.Action != action))
             {
                 Status.Text = BmsStrings.ControllerConflict;
@@ -181,17 +218,21 @@ internal sealed partial class BmsControllerVariantSettings(
         }))
             return;
 
-        if (Connected(profiles, setup.Devices[slot]) is not { } id || !Capture!.TryBeginAssignment(id, disk != null, disk?.Axis))
+        if (Connected(profiles, setup.Devices[slot]) is not { } id || !Capture!.TryBeginAssignment(id))
         {
             Stop();
             Status.Text = BmsStrings.ControllerUnavailable;
         }
         else
         {
-            Status.Text = disk != null ? BmsStrings.ControllerMoveDisk : BmsStrings.ControllerPressButton;
+            Status.Text = BmsStrings.ControllerPressButton;
             Scheduler.AddOnce(Render);
         }
     }
+
+    private bool hasConventionalConflict(InputKey[] keys) => keys.Length > 0 && realm?.Run(store => store.All<RealmKeyBinding>()
+        .Where(binding => binding.RulesetName == null || (binding.RulesetName == Constant.SHORT_NAME && binding.Variant == (int)variant))
+        .AsEnumerable().Any(binding => binding.KeyCombination.Keys.Any(keys.Contains))) == true;
 
     private void update(Guid id, Func<BmsControllerSetup, BmsControllerSetup> edit) => Config.TryUpdateControllerProfiles(profiles =>
         profiles with { Setups = profiles.Setups.Select(setup => setup.Id == id ? edit(setup) : setup).ToArray() });
