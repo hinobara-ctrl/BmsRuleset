@@ -555,6 +555,70 @@ public unsafe class BmsControllerSdlCaptureTest
         });
     }
 
+    [TestCase(true, true)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(false, false)]
+    public void InitialAxisBaselineWaitsForAQuietDispatchBoundaryUnderSustainedTraffic(bool sdl3, bool sameAxis)
+    {
+        using var client = new FrameworkWindow(sdl3);
+        using var capture = startCapture(client, capacity: 32);
+        var id = sdl3 ? (uint)client.AttachJoystick(gamepad: false) : (uint)client.AttachSdl2Joystick();
+        client.QueueAxis(id, 0, 1000);
+        client.QueueAxis(id, 1, 2000);
+        client.Poll();
+        var batch = new List<BmsControllerEvent>();
+        capture.ReadDispatch(batch, out _, out var originalBoundary);
+
+        const int frames = 256;
+        var axis = sameAxis ? (byte)0 : (byte)1;
+        var initialTraffic = sameAxis ? 1000 : 2000;
+        client.QueueAxis(id, axis, (short)(initialTraffic + 21));
+        Assert.That(capture.TryRequestAxisBaseline(id, 0), Is.True);
+        for (var frame = 1; frame <= frames; frame++)
+        {
+            client.PollNative();
+            client.QueueAxis(id, axis, (short)(initialTraffic + (frame + 1) * 21));
+            client.RaiseUpdate();
+            batch.Clear();
+            capture.ReadDispatch(batch, out var dropped, out var closedThrough);
+            Assert.That(closedThrough, Is.EqualTo(originalBoundary));
+            Assert.That(dropped, Is.Zero);
+            Assert.That(batch.Select(input => (input.Kind, input.Channel, input.Value)), Is.EqualTo(new[]
+            {
+                (BmsControllerEventKind.Axis, axis, (short)(initialTraffic + frame * 21)),
+            }));
+        }
+
+        // The last native sample is still delivered before the snapshot when the dispatch frontier can finally close.
+        client.Poll();
+        batch.Clear();
+        capture.ReadDispatch(batch, out var finalDrops, out var closedBoundary);
+        var lastTrafficValue = (short)(initialTraffic + (frames + 1) * 21);
+        var expectedPosition = sameAxis ? lastTrafficValue : (short)1000;
+        Assert.That(finalDrops, Is.Zero);
+        Assert.That(closedBoundary, Is.GreaterThan(originalBoundary));
+        Assert.That(batch.Select(input => (input.Kind, input.Channel, input.Value)), Is.EqualTo(new[]
+        {
+            (BmsControllerEventKind.Axis, axis, lastTrafficValue),
+            (BmsControllerEventKind.AxisBaseline, (byte)0, expectedPosition),
+        }));
+
+        var processor = new BmsAnalogScratchProcessor(65536, 720, 50, BmsAction.Scratch);
+        var transitions = new List<BmsScratchTransition>();
+        var baseline = batch[1];
+        processor.Reset(baseline.TimestampNanoseconds, baseline.Value, transitions);
+        Assert.That(transitions, Is.Empty);
+        client.QueueAxis(id, 0, (short)(expectedPosition + 21));
+        client.Poll();
+        batch.Clear();
+        var dispatch = capture.ReadDispatch(batch, out _, out _);
+        var firstMovement = batch.Single();
+        Assert.That(capture.TryGetTimestamp(firstMovement, dispatch, out var timestamp), Is.True);
+        processor.Sample(timestamp, firstMovement.Value, transitions);
+        Assert.That(transitions, Is.EqualTo(new[] { new BmsScratchTransition(timestamp, BmsAction.Scratch, true) }));
+    }
+
     [Test]
     public void TestUnavailableAxisBaselineUsesTheFirstActualPositionWithoutActivation()
     {

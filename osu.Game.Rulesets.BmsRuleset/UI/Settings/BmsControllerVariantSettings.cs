@@ -200,7 +200,8 @@ internal sealed partial class BmsControllerVariantSettings(
         var disks = profiles.GetFirmware(setup.Devices[slotFor(setup, action)]).Disks;
         var existing = Array.FindIndex(setup.Scratch, binding => binding.Action == forward(action));
         var index = existing >= 0 ? setup.Scratch[existing].Disk
-            : setup.Devices.Length == 1 && forward(action) == BmsAction.P2Scratch && (setup.Player == null || disks.Length > 1) ? 1 : 0;
+            : setup.Devices.Length == 1 && forward(action) == BmsAction.P2Scratch
+                && (setup.Player == null || (disks.Length > 1 && disks[1].Kind != BmsControllerScratchKind.None)) ? 1 : 0;
         return index < disks.Length && disks[index] is { IsCalibrated: true, Axis: { } axis } ? (index, axis) : null;
     }
 

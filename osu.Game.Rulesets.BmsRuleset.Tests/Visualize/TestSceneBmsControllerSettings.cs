@@ -263,6 +263,7 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
         BmsControllerVariantSettings controls = null!;
         var a = new BmsControllerSlot(Guid.NewGuid(), Guid.NewGuid());
         var b = new BmsControllerSlot(Guid.NewGuid(), Guid.NewGuid());
+        var pms = variant == BmsLayoutVariant.Pms9KDouble;
         var separate = new BmsControllerSetup(Guid.NewGuid(), variant, [a, b], [new(0, 2, p1Action), new(1, 3, p2Action)], []);
         var shared = new BmsControllerSetup(Guid.NewGuid(), variant, [b], [new(0, 4, p1Action), new(0, 5, p2Action)], []);
         AddUntilStep("native settings are loaded", () => Game.Settings.IsLoaded);
@@ -272,8 +273,13 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
             Assert.That(config.TryUpdateControllerProfiles(_ => new(new()
             {
                 [a.ControllerId] = new("a", new() { [a.FirmwareId] = new(new("a"), []) }),
-                [b.ControllerId] = new("b", new() { [b.FirmwareId] = new(new("b"), []) }),
+                [b.ControllerId] = new("b", new()
+                {
+                    [b.FirmwareId] = new(new("b"), pms ? [] :
+                        [new(BmsControllerScratchKind.Analog, 0, 65536, 720), new(BmsControllerScratchKind.None)]),
+                }),
             }, [separate, shared], new() { [variant] = separate.Id })), Is.True);
+            config.SetValue(BmsRulesetSetting.ControllerSupportEnabled, true);
             Game.Settings.Show();
             panel = Game.Settings.ChildrenOfType<KeyBindingPanel>().Single();
             panel.Show();
@@ -303,6 +309,18 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
             && new[] { separate.Id, shared.Id }.All(id => config.GetControllerProfiles()!.Setups.Any(setup => setup.Id == id)));
         AddStep("select profile B on P2 again", () => select(1, b));
         AddUntilStep("only P2 is assigned again", () => sides().SequenceEqual(new[] { default, b }) && chosen().Player == 2);
+        if (!pms)
+        {
+            var label = BmsStrings.ActionP2Scratch;
+            AddStep("assign P2 Scratch using the SP controller's only calibrated disk", () =>
+                controls.ChildrenOfType<SettingsButtonV2>().Single(button => button.Text.ToString() ==
+                    BmsStrings.ControllerActionBinding(label, BmsStrings.ControllerUnassigned).ToString()).Action());
+            AddAssert("P2 Scratch saved disk zero instead of requesting a digital button", () =>
+                chosen().Scratch.SequenceEqual(new[] { new BmsControllerScratchBinding(0, 0, BmsAction.P2Scratch) }));
+            AddUntilStep("the binding row shows the first physical axis", () =>
+                controls.ChildrenOfType<SettingsButtonV2>().Any(button => button.Text.ToString() ==
+                    BmsStrings.ControllerActionBinding(label, BmsStrings.ControllerAxis(1)).ToString()));
+        }
         AddStep("select the same physical profile on P1", () => select(0, b));
         AddUntilStep("one physical device covers both sides with its original two buttons", () => sides().SequenceEqual(new[] { b, b })
             && chosen().Id == shared.Id && chosen().Buttons.SequenceEqual(shared.Buttons));

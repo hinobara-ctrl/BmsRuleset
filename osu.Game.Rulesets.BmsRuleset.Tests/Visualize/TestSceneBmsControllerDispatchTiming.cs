@@ -445,6 +445,57 @@ public partial class TestSceneBmsControllerDispatchTiming : BmsPlayerTestScene
         });
     }
 
+    [TestCase(BmsLayoutVariant.Bms5KDouble)]
+    [TestCase(BmsLayoutVariant.Bme7KDouble)]
+    public void SingleCalibratedDiskOnP2ArmsAndOnlyProducesRightScratch(BmsLayoutVariant variant)
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Ignore("The SDL fixture uses Windows native window binaries.");
+
+        AddStep("load DP gameplay", () => { longNoteMode = null; mineAtCheckpoint = false; layout = variant; LoadPlayer(); });
+        AddUntilStep("game ready", () => Player.IsLoaded && Player.LoadedBeatmapSuccessfully && Player.Alpha == 1);
+        AddStep("play the right scratch with one calibrated disk followed by an empty slot", () =>
+        {
+            using var window = new BmsControllerSdlCaptureTest.FrameworkWindow();
+            var id = window.AttachJoystick(false);
+            window.SetAxis(id, 0, 1000);
+            using var config = virtualProfiles(window, id, variant, [], [new(0, 0, BmsAction.P2Scratch)]);
+            Assert.That(config.TryUpdateControllerProfiles(profiles =>
+            {
+                var setup = profiles.Setups.Single();
+                var slot = setup.Devices.Single();
+                var firmware = profiles.GetFirmware(slot);
+                profiles.Controllers[slot.ControllerId].Firmware[slot.FirmwareId] =
+                    firmware with { Disks = [firmware.Disks.Single(), new(BmsControllerScratchKind.None)] };
+                return profiles with { Setups = [setup with { Player = 2 }] };
+            }), Is.True);
+            input.MaintainControllers(window.Window, config, true);
+            try
+            {
+                input.UpdateSubTree();
+                window.Poll();
+                input.UpdateSubTree();
+                Assert.That(input.KeyBindingContainer.PressedActions, Is.Empty, "The initial off-centre position is only a reference");
+                window.SetAxis(id, 1, 1300);
+                input.UpdateSubTree();
+                Assert.That(input.KeyBindingContainer.PressedActions, Is.Empty, "The second channel is unrelated");
+                window.SetAxis(id, 0, 1200);
+                input.UpdateSubTree();
+                Assert.That(input.KeyBindingContainer.PressedActions, Is.EqualTo(new[] { BmsAction.P2Scratch }));
+                window.SetAxis(id, 0, 1000);
+                input.UpdateSubTree();
+                Assert.That(input.KeyBindingContainer.PressedActions, Is.EqualTo(new[] { BmsAction.P2ScratchReverse }));
+                window.DetachJoystick(id);
+                input.UpdateSubTree();
+                Assert.That(input.KeyBindingContainer.PressedActions, Is.Empty);
+            }
+            finally
+            {
+                input.StopControllers();
+            }
+        });
+    }
+
     [TestCase(1.0)]
     [TestCase(1.5)]
     public void VirtualDoublePlayPreservesInterleavedDeadlineAndButtonTimes(double rate)
