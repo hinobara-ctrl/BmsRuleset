@@ -469,4 +469,53 @@
   <data name="table_data_request_failed" xml:space="preserve"><value>无法下载难度表数据。请检查网络连接后重试。</value></data>
   <data name="table_replacement_failed" xml:space="preserve"><value>正在更新的难度表已不存在。请重新导入。</value></data>
   <data name="table_cache_failed" xml:space="preserve"><value>无法保存难度表缓存。此次导入未应用。</value></data>
+  <data name="controller_keyboard" xml:space="preserve"><value>键盘</value></data>
+  <data name="controller_group" xml:space="preserve"><value>控制器</value></data>
+  <data name="controller_device" xml:space="preserve"><value>BMS / PMS 控制器</value></data>
+  <data name="controller_enabled" xml:space="preserve"><value>启用 BMS / PMS 控制器支持</value></data>
+  <data name="controller_unavailable" xml:space="preserve"><value>控制器无法执行此操作。</value></data>
+  <data name="controller_unnamed" xml:space="preserve"><value>控制器配置</value></data>
+  <data name="controller_unassigned" xml:space="preserve"><value>未分配</value></data>
+  <data name="controller_profile" xml:space="preserve"><value>控制器配置</value></data>
+  <data name="controller_player" xml:space="preserve"><value>玩家 {0}</value></data>
+  <data name="controller_firmware_name" xml:space="preserve"><value>{0} · 固件 {1}</value></data>
+  <data name="controller_connection_name" xml:space="preserve"><value>{0} · 连接 {1}</value></data>
+  <data name="controller_axis" xml:space="preserve"><value>轴 {0}</value></data>
+  <data name="controller_axis_label" xml:space="preserve"><value>搓盘轴</value></data>
+  <data name="controller_axis_reading" xml:space="preserve"><value>轴 {0} · 值 {1} · 方向 {2:+0;-0;0}</value></data>
+  <data name="controller_button" xml:space="preserve"><value>按键 {0}</value></data>
+  <data name="controller_button_join" xml:space="preserve"><value>{0}、{1}</value></data>
+  <data name="controller_button_reading" xml:space="preserve"><value>按键 {0} · {1}</value></data>
+  <data name="controller_pressed" xml:space="preserve"><value>已按下</value></data>
+  <data name="controller_released" xml:space="preserve"><value>已松开</value></data>
+  <data name="controller_action_binding" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="controller_clear_action" xml:space="preserve"><value>清除 {0}</value></data>
+  <data name="controller_assigned" xml:space="preserve"><value>已保存分配</value></data>
+  <data name="controller_cancel" xml:space="preserve"><value>取消分配</value></data>
+  <data name="controller_conflict" xml:space="preserve"><value>此按钮已分配给此配置中的其他操作。</value></data>
+  <data name="controller_press_button" xml:space="preserve"><value>请按下控制器上的一个按钮。</value></data>
+  <data name="controller_move_disk" xml:space="preserve"><value>请转动所选搓盘。</value></data>
+  <data name="controller_connected" xml:space="preserve"><value>控制器已连接</value></data>
+  <data name="controller_disconnected" xml:space="preserve"><value>控制器已断开</value></data>
+  <data name="controller_monitor" xml:space="preserve"><value>监视输入</value></data>
+  <data name="controller_stop_monitor" xml:space="preserve"><value>停止监视</value></data>
+  <data name="controller_create_bms" xml:space="preserve"><value>创建 BMS 控制器配置</value></data>
+  <data name="controller_create_pms" xml:space="preserve"><value>创建 PMS 控制器配置</value></data>
+  <data name="controller_add_firmware" xml:space="preserve"><value>另存为其他固件模式</value></data>
+  <data name="controller_identify" xml:space="preserve"><value>按键识别控制器</value></data>
+  <data name="controller_disk" xml:space="preserve"><value>搓盘</value></data>
+  <data name="controller_scratch_type" xml:space="preserve"><value>搓盘类型</value></data>
+  <data name="controller_analog" xml:space="preserve"><value>模拟</value></data>
+  <data name="controller_digital" xml:space="preserve"><value>数字</value></data>
+  <data name="controller_no_scratch" xml:space="preserve"><value>无搓盘</value></data>
+  <data name="controller_deadzone" xml:space="preserve"><value>搓盘死区</value></data>
+  <data name="controller_deadzone_hint" xml:space="preserve"><value>50% 时标称转动为 7.5°，100% 时为 15°。</value></data>
+  <data name="controller_invert" xml:space="preserve"><value>反转搓盘方向</value></data>
+  <data name="controller_calibrate" xml:space="preserve"><value>校准搓盘</value></data>
+  <data name="controller_finish_calibration" xml:space="preserve"><value>完成校准</value></data>
+  <data name="controller_calibration" xml:space="preserve"><value>校准 · 每转 {0} 单位 · 周期 {1}</value></data>
+  <data name="controller_calibration_unavailable" xml:space="preserve"><value>无法确定可靠的校准范围。请检查所选轴和固件模式。</value></data>
+  <data name="controller_rotate_once" xml:space="preserve"><value>请沿同一方向缓慢旋转一整圈，然后完成校准。</value></data>
+  <data name="controller_conventional_conflict" xml:space="preserve"><value>已保存。此控制也与常规绑定匹配。</value></data>
+  <data name="controller_period" xml:space="preserve"><value>已知固件周期（可选）</value></data>
 </root>

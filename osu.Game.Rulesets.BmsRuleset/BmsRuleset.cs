@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using osu.Framework.Graphics;
@@ -92,6 +92,7 @@ public partial class BmsRuleset : Ruleset
         BmsBeatmapStatisticsPatcher.InstallOnce();
         BmsFrameStatisticsPatcher.InstallOnce();
         BmsDifficultyCalculationPatcher.InstallOnce();
+        BmsControllerSettingsIntegration.Install();
     }
 
     public override ScoreMultiplierCalculator CreateScoreMultiplierCalculator(ScoreMultiplierContext context) =>

@@ -8,9 +8,12 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using osu.Framework.Bindables;
 using osu.Framework.Input;
 using osu.Framework.Input.Handlers.Joystick;
 using osu.Framework.Input.StateChanges;
+using osu.Framework.Input.StateChanges.Events;
+using osu.Framework.Input.States;
 using osu.Framework.Platform;
 using osu.Game.Rulesets.BmsRuleset.BmsParser;
 using osu.Game.Rulesets.BmsRuleset.IO.Input;
@@ -565,6 +568,187 @@ public unsafe class BmsControllerSdlCaptureTest
         };
     }
 
+    [TestCase(true, true, TestName = "Sdl3GamepadReleaseSurvivesClosingAssignment")]
+    [TestCase(true, false, TestName = "Sdl3RawReleaseSurvivesClosingAssignment")]
+    [TestCase(false, true, TestName = "Sdl2GamepadReleaseSurvivesClosingAssignment")]
+    public void AssignmentSuppressesOnlyItsOwnPressAndRelease(bool sdl3, bool mapped)
+    {
+        using var window = new FrameworkWindow(sdl3);
+        uint attach() => sdl3 ? (uint)window.AttachJoystick(mapped) : (uint)window.AttachSdl2Joystick();
+        void button(uint id, int index, bool down) => window.SetButton(id, index, down);
+        var assigning = attach();
+        var playing = attach();
+        using var capture = startCapture(window);
+        const int index = 0;
+
+        var state = new InputState();
+        var handler = new IgnoredStateChanges();
+        button(playing, index, true);
+        var otherDown = window.ReadStandardInput().OfType<JoystickButtonInput>().Single();
+        otherDown.Apply(state, handler);
+        var sharedButton = otherDown.Entries.Single().Button;
+        Assert.That(state.Joystick.Buttons.IsPressed(sharedButton), Is.True);
+
+        Assert.That(capture.TryBeginAssignment(assigning), Is.True);
+        button(assigning, index, true);
+        Assert.That(window.ReadStandardInput().OfType<JoystickButtonInput>(), Is.Empty);
+        Assert.That(read(capture).Where(input => input.Kind == BmsControllerEventKind.Button)
+            .Select(input => (input.DeviceId, input.Isolated)), Is.EqualTo(new[] { ((uint?)playing, false), ((uint?)assigning, true) }));
+
+        // Close the panel while the captured button remains pressed, then reopen it without waiting for the release.
+        capture.Dispose();
+        using var reopened = startCapture(window);
+        button(assigning, index, false);
+        foreach (var conventional in window.ReadStandardInput().OfType<JoystickButtonInput>())
+            conventional.Apply(state, handler);
+        Assert.That(state.Joystick.Buttons.IsPressed(sharedButton), Is.True);
+        Assert.That(read(reopened).Single(input => input.Kind == BmsControllerEventKind.Button).Isolated, Is.True);
+
+        button(playing, index, false);
+        var otherUp = window.ReadStandardInput().OfType<JoystickButtonInput>().Single();
+        otherUp.Apply(state, handler);
+        Assert.That(state.Joystick.Buttons.IsPressed(sharedButton), Is.False);
+        button(assigning, index, true);
+        Assert.That(window.ReadStandardInput().OfType<JoystickButtonInput>().Single().Entries.Single().IsPressed, Is.True);
+
+        // A press accepted before assignment must still receive its release.
+        Assert.That(reopened.TryBeginAssignment(assigning), Is.True);
+        button(assigning, index, false);
+        Assert.That(window.ReadStandardInput().OfType<JoystickButtonInput>().Single().Entries.Single().IsPressed, Is.False);
+        button(assigning, index, true);
+        Assert.That(window.ReadStandardInput().OfType<JoystickButtonInput>(), Is.Empty);
+        reopened.EndAssignment();
+        button(assigning, index, false);
+        Assert.That(window.ReadStandardInput().OfType<JoystickButtonInput>(), Is.Empty);
+    }
+
+    [Test]
+    public void AssignmentCloseAndDisconnectOnlyDrainPreviouslySuppressedControls()
+    {
+        using var window = new FrameworkWindow();
+        var assigning = (uint)window.AttachJoystick();
+        var playing = (uint)window.AttachJoystick();
+        using var capture = startCapture(window);
+
+        Assert.That(capture.TryBeginAssignment(assigning), Is.True);
+        window.SetButton(assigning, 0, true);
+        capture.EndAssignment();
+        Assert.That(capture.TryBeginAssignment(assigning), Is.True);
+        window.SetButton(assigning, 1, true);
+        capture.EndAssignment();
+        Assert.That(window.ReadStandardInput().OfType<JoystickButtonInput>(), Is.Empty);
+
+        window.SetButton(playing, 0, true);
+        Assert.That(window.ReadStandardInput().OfType<JoystickButtonInput>().Single().Entries.Single().IsPressed, Is.True);
+        window.SetButton(assigning, 0, false);
+        window.SetButton(assigning, 1, false);
+        Assert.That(window.ReadStandardInput().OfType<JoystickButtonInput>(), Is.Empty);
+        Assert.That(read(capture).Where(input => input.Isolated).Select(input => (input.Channel, input.Value)),
+            Is.EqualTo(new (byte, short)[] { (0, 1), (1, 1), (0, 0), (1, 0) }));
+
+        Assert.That(capture.TryBeginAssignment(assigning), Is.True);
+        window.SetButton(assigning, 0, true);
+        window.DetachJoystick((SDL_JoystickID)assigning);
+        capture.Dispose();
+        var replacement = (uint)window.AttachJoystick();
+        Assert.That(replacement, Is.Not.EqualTo(assigning));
+        using var reopened = startCapture(window);
+        window.ReadStandardInput();
+        window.SetButton(replacement, 0, true);
+        window.SetButton(replacement, 0, false);
+        Assert.That(window.ReadStandardInput().OfType<JoystickButtonInput>().SelectMany(edge => edge.Entries).Select(entry => entry.IsPressed),
+            Is.EqualTo(new[] { true, false }));
+    }
+
+    [Test]
+    public void FocusLossStopsSelectingControlsAndCompletesOnlySuppressedPresses()
+    {
+        using var window = new FrameworkWindow();
+        var assigning = (uint)window.AttachJoystick();
+        var playing = (uint)window.AttachJoystick();
+        using var capture = startCapture(window);
+        var focus = (Bindable<bool>)window.Window.IsActive;
+        focus.Value = true;
+        Assert.That(capture.TryBeginAssignment(assigning), Is.True);
+        window.SetButton(assigning, 0, true);
+        Assert.That(window.ReadStandardInput().OfType<JoystickButtonInput>(), Is.Empty);
+        focus.Value = false;
+        window.SetButton(assigning, 1, true);
+        window.SetButton(playing, 0, true);
+        window.SetButton(assigning, 0, false);
+        Assert.That(window.ReadStandardInput().OfType<JoystickButtonInput>().SelectMany(input => input.Entries).Select(entry => entry.IsPressed),
+            Is.EqualTo(new[] { true, true }));
+        window.SetButton(assigning, 1, false);
+        window.SetButton(playing, 0, false);
+        Assert.That(window.ReadStandardInput().OfType<JoystickButtonInput>().SelectMany(input => input.Entries).Select(entry => entry.IsPressed),
+            Is.EqualTo(new[] { false, false }));
+    }
+
+    [Test]
+    public void AxisCalibrationSuppressesOnlyTheSelectedDevicesSelectedAxis()
+    {
+        using var window = new FrameworkWindow();
+        var selected = window.AttachJoystick();
+        var other = window.AttachJoystick();
+        using var capture = startCapture(window);
+        Assert.That(capture.TryBeginAssignment((uint)selected, axis: true, channel: 0), Is.True);
+        window.SetAxis(selected, 0, 17000);
+        Assert.That(read(capture).Last().Isolated, Is.True);
+        Assert.That(window.ReadStandardInput().OfType<JoystickAxisInput>(), Is.Empty);
+        window.SetAxis(other, 0, 19000);
+        Assert.That(window.ReadStandardInput().OfType<JoystickAxisInput>(), Is.Not.Empty);
+        window.SetAxis(selected, 1, 18000);
+        Assert.That(window.ReadStandardInput().OfType<JoystickAxisInput>(), Is.Not.Empty);
+        window.SetAxis(selected, 0, 0);
+        Assert.That(window.ReadStandardInput().OfType<JoystickAxisInput>(), Is.Empty);
+        capture.EndAssignment();
+        window.SetAxis(selected, 0, 10000);
+        Assert.That(window.ReadStandardInput().OfType<JoystickAxisInput>(), Is.Not.Empty);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void NeutralAxisAfterCalibrationOnlyCompletesASuppressedMotion(bool newMotion)
+    {
+        using var window = new FrameworkWindow();
+        var selected = window.AttachJoystick();
+        var other = window.AttachJoystick();
+        using var capture = startCapture(window);
+        var state = new InputState();
+        var handler = new IgnoredStateChanges();
+
+        window.SetAxis(other, 0, 20000);
+        var conventional = window.ReadStandardInput().OfType<JoystickAxisInput>().Last();
+        conventional.Apply(state, handler);
+        var axis = conventional.Axes.Single().Source;
+        var direction = JoystickButton.FirstAxisPositive + (int)axis;
+        Assert.That(state.Joystick.Buttons.IsPressed(direction), Is.True);
+
+        Assert.That(capture.TryBeginAssignment((uint)selected, axis: true, channel: 0), Is.True);
+        window.SetAxis(selected, 0, 18000);
+        Assert.That(window.ReadStandardInput().OfType<JoystickAxisInput>(), Is.Empty);
+        capture.EndAssignment();
+
+        if (newMotion)
+        {
+            window.SetAxis(selected, 0, 23000);
+            window.ReadStandardInput().OfType<JoystickAxisInput>().Single().Apply(state, handler);
+            Assert.That(state.Joystick.Buttons.IsPressed(direction), Is.True);
+        }
+
+        window.SetAxis(selected, 0, 0);
+        var resets = window.ReadStandardInput().OfType<JoystickAxisInput>().ToArray();
+        Assert.That(resets, Has.Length.EqualTo(newMotion ? 1 : 0));
+        foreach (var reset in resets)
+            reset.Apply(state, handler);
+        Assert.That(state.Joystick.Buttons.IsPressed(direction), Is.EqualTo(!newMotion));
+    }
+
+    private sealed class IgnoredStateChanges : IInputStateChangeHandler
+    {
+        public void HandleInputStateChange(InputStateChangeEvent inputStateChange) { }
+    }
+
     private static BmsControllerCapture startCapture(FrameworkWindow client, int capacity = 4096)
     {
         var capture = BmsControllerCapture.TryStart(client.Window, capacity);
@@ -732,6 +916,18 @@ public unsafe class BmsControllerSdlCaptureTest
         {
             Assert.That((bool)SDL_SetJoystickVirtualButton(SDL_GetJoystickFromID(id), button, down), Is.True, SDL_GetError());
             Poll();
+        }
+
+        public void SetButton(uint id, int button, bool down)
+        {
+            if (sdl3)
+                SetButton((SDL_JoystickID)id, button, down);
+            else
+            {
+                Assert.That(Sdl2.SDL_JoystickSetVirtualButton(Sdl2.SDL_JoystickFromInstanceID((int)id), button, down ? (byte)1 : (byte)0),
+                    Is.Zero, Sdl2.SDL_GetError());
+                Poll();
+            }
         }
 
         public List<IInput> ReadStandardInput()

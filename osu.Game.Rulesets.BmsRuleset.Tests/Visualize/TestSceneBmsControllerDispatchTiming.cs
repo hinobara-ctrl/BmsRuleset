@@ -94,9 +94,10 @@ public partial class TestSceneBmsControllerDispatchTiming : BmsPlayerTestScene
         });
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public void TimedDispatchPreservesPendingEdgesAndOnlyAdjustsAlreadyConsolidatedTime(bool oneLateEvent)
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public void TimedDispatchPreservesPendingEdgesAndOnlyAdjustsAlreadyConsolidatedTime(bool oneLateEvent, bool sameFrame)
     {
         var checkpoint = oneLateEvent ? 3005 : 2990;
         var firstEdge = oneLateEvent ? 3005.0000000000005 : 3000;
@@ -118,13 +119,24 @@ public partial class TestSceneBmsControllerDispatchTiming : BmsPlayerTestScene
             var sourceClock = new ManualClock { CurrentTime = checkpoint, Rate = 1 };
             var frameClock = new FramedClock(sourceClock);
             frameClock.ProcessFrame();
-            sourceClock.CurrentTime = 3040;
-            frameClock.ProcessFrame();
             input.Clock = frameClock;
             Playfield.Clock = frameClock;
             try
             {
-                input.DispatchControllerAction(3_000_000_000, 3000, BmsAction.Key1, true);
+                if (sameFrame)
+                {
+                    input.DispatchControllerAction(3_000_000_000, 3000, BmsAction.Key1, true);
+                    input.Recorder!.RecordFrame(false);
+                    Assert.That(Player.Score.Replay.Frames.Last().Time, Is.EqualTo(firstEdge));
+                    var reloaded = BmsTestReplayArchive.RoundTrip(Player.Score);
+                    Assert.That(BitConverter.DoubleToInt64Bits(reloaded.Replay.Frames.Last().Time),
+                        Is.EqualTo(BitConverter.DoubleToInt64Bits(firstEdge)));
+                }
+
+                sourceClock.CurrentTime = 3040;
+                frameClock.ProcessFrame();
+                if (!sameFrame)
+                    input.DispatchControllerAction(3_000_000_000, 3000, BmsAction.Key1, true);
                 input.DispatchControllerAction(3_010_000_000, 3010, BmsAction.Key1, false);
                 input.DispatchControllerAction(3_030_000_000, 3030, BmsAction.Key2, true);
                 input.DispatchControllerAction(3_035_000_000, 3035, BmsAction.Key2, false);

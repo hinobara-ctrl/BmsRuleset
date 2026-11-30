@@ -23,7 +23,7 @@ internal sealed record BmsControllerDisk(BmsControllerScratchKind Kind, byte? Ax
 }
 
 internal sealed record BmsControllerFirmware(BmsControllerDeviceIdentity Identity, BmsControllerDisk[] Disks);
-internal sealed record BmsPhysicalController(string? Name, Dictionary<Guid, BmsControllerFirmware> Firmware);
+internal sealed record BmsPhysicalController(string? Name, Dictionary<Guid, BmsControllerFirmware> Firmware, bool? Pms = null);
 internal readonly record struct BmsControllerSlot(Guid ControllerId, Guid FirmwareId);
 internal readonly record struct BmsControllerScratchBinding(int DeviceSlot, int Disk, BmsAction Action);
 internal sealed record BmsControllerSetup(Guid Id, BmsLayoutVariant Variant, BmsControllerSlot[] Devices,

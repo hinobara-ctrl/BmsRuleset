@@ -189,7 +189,7 @@ public partial class BmsDrawableRuleset : DrawableRuleset<BmsHitObject>
         base.Update();
 
         ((BmsInputManager)KeyBindingInputManager).MaintainControllers(host.Window, Config as BmsRulesetConfigManager,
-            host.IsActive.Value && !IsPaused.Value && gameplayClockContainer?.IsPaused.Value != true && ReplayScore == null);
+            Settings.BmsControllerSettingsIntegration.Available && host.IsActive.Value && !IsPaused.Value && gameplayClockContainer?.IsPaused.Value != true && ReplayScore == null);
         audioController.Update();
         samplePlayback.BeginGameplayFrame();
         ((BmsPlayfield)Playfield).BeginGameplayFrame();

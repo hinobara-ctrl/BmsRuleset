@@ -884,6 +884,57 @@ public static class BmsStrings
 
     public static LocalisableString GaugeDescription(string label) => get("gauge_description", label);
 
+    public static LocalisableString ControllerKeyboard => get("controller_keyboard");
+    public static LocalisableString ControllerGroup => get("controller_group");
+    public static LocalisableString ControllerDevice => get("controller_device");
+    public static LocalisableString ControllerEnabled => get("controller_enabled");
+    public static LocalisableString ControllerUnavailable => get("controller_unavailable");
+    public static LocalisableString ControllerUnnamed => get("controller_unnamed");
+    public static LocalisableString ControllerUnassigned => get("controller_unassigned");
+    public static LocalisableString ControllerProfile => get("controller_profile");
+    public static LocalisableString ControllerPlayer(int side) => get("controller_player", side);
+    public static LocalisableString ControllerFirmwareName(LocalisableString name, int mode) => get("controller_firmware_name", name, mode);
+    public static LocalisableString ControllerConnectionName(LocalisableString name, int index) => get("controller_connection_name", name, index);
+    public static LocalisableString ControllerAxis(int axis) => get("controller_axis", axis);
+    public static LocalisableString ControllerAxisLabel => get("controller_axis_label");
+    public static LocalisableString ControllerAxisReading(int axis, int value, int direction) => get("controller_axis_reading", axis, value, direction);
+    public static LocalisableString ControllerButton(int button) => get("controller_button", button);
+    public static LocalisableString ControllerButtonJoin(LocalisableString first, LocalisableString second) => get("controller_button_join", first, second);
+    public static LocalisableString ControllerButtonReading(int button, LocalisableString state) => get("controller_button_reading", button, state);
+    public static LocalisableString ControllerPressed => get("controller_pressed");
+    public static LocalisableString ControllerReleased => get("controller_released");
+    public static LocalisableString ControllerActionBinding(LocalisableString action, LocalisableString binding) => get("controller_action_binding", action, binding);
+    public static LocalisableString ControllerClearAction(LocalisableString action) => get("controller_clear_action", action);
+    public static LocalisableString ControllerAssigned => get("controller_assigned");
+    public static LocalisableString ControllerCancel => get("controller_cancel");
+    public static LocalisableString ControllerConflict => get("controller_conflict");
+    public static LocalisableString ControllerPressButton => get("controller_press_button");
+    public static LocalisableString ControllerMoveDisk => get("controller_move_disk");
+    public static LocalisableString ControllerConnected => get("controller_connected");
+    public static LocalisableString ControllerDisconnected => get("controller_disconnected");
+    public static LocalisableString ControllerMonitor => get("controller_monitor");
+    public static LocalisableString ControllerStopMonitor => get("controller_stop_monitor");
+    public static LocalisableString ControllerCreateBms => get("controller_create_bms");
+    public static LocalisableString ControllerCreatePms => get("controller_create_pms");
+    public static LocalisableString ControllerAddFirmware => get("controller_add_firmware");
+    public static LocalisableString ControllerIdentify => get("controller_identify");
+    public static LocalisableString ControllerDisk => get("controller_disk");
+    public static LocalisableString ControllerScratchType => get("controller_scratch_type");
+    public static LocalisableString ControllerAnalog => get("controller_analog");
+    public static LocalisableString ControllerDigital => get("controller_digital");
+    public static LocalisableString ControllerNoScratch => get("controller_no_scratch");
+    public static LocalisableString ControllerDeadzone => get("controller_deadzone");
+    public static LocalisableString ControllerDeadzoneHint => get("controller_deadzone_hint");
+    public static LocalisableString ControllerInvert => get("controller_invert");
+    public static LocalisableString ControllerCalibrate => get("controller_calibrate");
+    public static LocalisableString ControllerFinishCalibration => get("controller_finish_calibration");
+    public static LocalisableString ControllerCalibration(int units, int period) => get("controller_calibration", units, period);
+    public static LocalisableString ControllerCalibrationUnavailable => get("controller_calibration_unavailable");
+    public static LocalisableString ControllerRotateOnce => get("controller_rotate_once");
+
+    public static LocalisableString ControllerConventionalConflict => get("controller_conventional_conflict");
+    public static LocalisableString ControllerPeriod => get("controller_period");
+
     private static LocalisableString get(string key, params object[] args)
     {
         if (!templates.TryGetValue(key, out var template))

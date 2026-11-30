@@ -4,6 +4,8 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using HarmonyLib;
+using osu.Framework.Bindables;
+using osu.Framework.Input.Bindings;
 using osu.Framework.Platform;
 using SDL;
 using Sdl2 = SDL2.SDL;
@@ -21,7 +23,7 @@ internal enum BmsControllerEventKind
     AxisBaselineMissing,
 }
 
-internal readonly record struct BmsControllerEvent(BmsControllerEventKind Kind, uint? DeviceId, ulong TimestampNanoseconds, byte Channel = 0, short Value = 0);
+internal readonly record struct BmsControllerEvent(BmsControllerEventKind Kind, uint? DeviceId, ulong TimestampNanoseconds, byte Channel = 0, short Value = 0, bool Isolated = false);
 
 internal readonly record struct BmsControllerDevice(uint Id, string Model, string? Name, string? Serial, string? Path,
                                                     int? Axes = null, int? Buttons = null);
@@ -38,7 +40,9 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
     private readonly bool sdl3;
     private readonly MethodInfo target;
     private readonly Harmony harmony = new(harmony_id);
-    private readonly Lock queueGate = new();
+    private static readonly Lock queueGate = new();
+    private readonly HashSet<(uint Device, bool Gamepad, bool Axis, byte Channel)> pendingReleases = [];
+    private BmsControllerAssignment? assignment;
     private readonly Queue<BmsControllerEvent> events;
     private readonly HashSet<(uint Device, byte Axis)> axisBaselines = [];
     private readonly int capacity;
@@ -73,7 +77,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
 
         lock (sessionGate)
         {
-            if (active != null || unavailable)
+            if (unavailable || active is { } owner && (!owner.stopped || !ReferenceEquals(owner.window, window)))
                 return null;
 
             BmsControllerCapture? capture = null;
@@ -99,20 +103,94 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
                 }
 
                 capture = new BmsControllerCapture(window, sdl3, target, capacity, resolveSdl2DeviceIndex);
-                // SDL event watches run before queue insertion. Observe the same events the window actually dispatches.
-                capture.harmony.Patch(target, prefix: new HarmonyMethod(typeof(BmsControllerCapture), sdl3 ? nameof(observeSdl3) : nameof(observeSdl2)));
-                window.Update += capture.completeDispatch;
-                window.Exited += capture.Dispose;
-                Volatile.Write(ref active, capture);
+                var previous = active;
+                if (previous == null)
+                {
+                    // Observe the events the window really dispatches, including when an assignment intercepts them.
+                    capture.harmony.Patch(target, prefix: new HarmonyMethod(typeof(BmsControllerCapture), sdl3 ? nameof(observeSdl3) : nameof(observeSdl2)));
+                }
+
+                lock (queueGate)
+                {
+                    if (previous != null)
+                    {
+                        capture.pendingReleases.UnionWith(previous.pendingReleases);
+                        previous.pendingReleases.Clear();
+                        previous.detach();
+                    }
+                    window.Update += capture.completeDispatch;
+                    window.Exited += capture.exit;
+                    window.IsActive.ValueChanged += capture.focusChanged;
+                    Volatile.Write(ref active, capture);
+                }
                 return capture;
             }
             catch (Exception exception)
             {
-                capture?.unpatch();
+                if (active == null)
+                    capture?.unpatch();
                 BmsLogger.Error(exception, "Failed to start BMS controller capture.");
                 return null;
             }
         }
+    }
+
+    internal bool TryBeginAssignment(uint device, bool axis = false, byte? channel = null)
+    {
+        lock (sessionGate)
+        {
+            if (!ReferenceEquals(active, this) || stopped || IsFaulted)
+                return false;
+
+            try
+            {
+                if (sdl3)
+                    SDL_LockJoysticks();
+                else
+                    Sdl2.SDL_LockJoysticks();
+                try
+                {
+                    // Do not take ownership of an edge queued before the assignment started.
+                    var next = hasPendingJoystickEvents() ? null : BmsControllerAssignment.Create(sdl3, device, axis, channel);
+                    lock (queueGate)
+                    {
+                        assignment = next;
+                        return next != null;
+                    }
+                }
+                finally
+                {
+                    if (sdl3)
+                        SDL_UnlockJoysticks();
+                    else
+                        Sdl2.SDL_UnlockJoysticks();
+                }
+            }
+            catch (Exception exception)
+            {
+                EndAssignment();
+                BmsLogger.Error(exception, "Failed to isolate the BMS controller assignment.");
+                return false;
+            }
+        }
+    }
+
+    internal InputKey[] GetAssignmentKeys(byte channel)
+    {
+        lock (queueGate)
+            return assignment?.ConventionalKeys(channel, sdl3) ?? [];
+    }
+
+    internal void EndAssignment()
+    {
+        lock (queueGate)
+            assignment = null;
+    }
+
+    private void focusChanged(ValueChangedEvent<bool> state)
+    {
+        if (!state.NewValue)
+            EndAssignment();
     }
 
     internal bool TryRead(out BmsControllerEvent input)
@@ -201,6 +279,14 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
     {
         lock (sessionGate)
         {
+            if (stopped)
+            {
+                lock (queueGate)
+                    if (pendingReleases.Count == 0)
+                        finish();
+                return;
+            }
+
             if (IsFaulted || !ReferenceEquals(active, this))
             {
                 cancelAxisBaselines();
@@ -219,10 +305,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
                     // Update runs after the window drains its dispatch batch. Check for fresh native
                     // joystick events while producers are locked so the snapshot cannot overtake them.
                     var time = GetMonotonicTimeNanoseconds();
-                    var pending = sdl3
-                        ? (bool)SDL_HasEvents((uint)SDL_EventType.SDL_EVENT_JOYSTICK_AXIS_MOTION, (uint)SDL_EventType.SDL_EVENT_JOYSTICK_REMOVED)
-                        : Sdl2.SDL_HasEvents(Sdl2.SDL_EventType.SDL_JOYAXISMOTION, Sdl2.SDL_EventType.SDL_JOYDEVICEREMOVED) == Sdl2.SDL_bool.SDL_TRUE;
-                    if (pending)
+                    if (hasPendingJoystickEvents())
                         return;
 
                     lock (queueGate)
@@ -258,6 +341,10 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
         }
     }
 
+    private bool hasPendingJoystickEvents() => sdl3
+        ? (bool)SDL_HasEvents((uint)SDL_EventType.SDL_EVENT_JOYSTICK_AXIS_MOTION, (uint)SDL_EventType.SDL_EVENT_JOYSTICK_REMOVED)
+        : Sdl2.SDL_HasEvents(Sdl2.SDL_EventType.SDL_JOYAXISMOTION, Sdl2.SDL_EventType.SDL_JOYDEVICEREMOVED) == Sdl2.SDL_bool.SDL_TRUE;
+
     private short? readAxisBaseline(uint device, byte axis)
     {
         if (sdl3)
@@ -283,15 +370,43 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
             if (!ReferenceEquals(active, this))
                 return;
 
-            Volatile.Write(ref active, null);
             lock (queueGate)
+            {
                 stopped = true;
-
-            cancelAxisBaselines();
-            window.Update -= completeDispatch;
-            window.Exited -= Dispose;
-            unpatch();
+                assignment = null;
+                events.Clear();
+                dispatchedCount = 0;
+                cancelAxisBaselines();
+                if (pendingReleases.Count == 0)
+                    finish();
+            }
         }
+    }
+
+    private void exit()
+    {
+        lock (sessionGate)
+        lock (queueGate)
+        {
+            pendingReleases.Clear();
+            Dispose();
+        }
+    }
+
+    private void detach()
+    {
+        window.Update -= completeDispatch;
+        window.Exited -= exit;
+        window.IsActive.ValueChanged -= focusChanged;
+    }
+
+    private void finish()
+    {
+        if (!ReferenceEquals(active, this))
+            return;
+        Volatile.Write(ref active, null);
+        detach();
+        unpatch();
     }
 
     private void unpatch()
@@ -316,6 +431,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
 
             // Keep the prefix inert until the owner disposes it outside the running dispatch.
             Volatile.Write(ref faulted, true);
+            assignment = null;
             events.Clear();
             dispatchedCount = 0;
         }
@@ -323,70 +439,110 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
         BmsLogger.Error(exception, "BMS controller capture stopped after an input error.");
     }
 
-    private void enqueue(BmsControllerEvent? input)
+    private static bool dispatch(object window, BmsControllerEvent input, bool gamepad = false, bool remapped = false)
     {
-        if (!input.HasValue)
-            return;
-
         lock (queueGate)
         {
-            if (stopped || faulted)
-                return;
+            var capture = Volatile.Read(ref active);
+            if (capture == null || !ReferenceEquals(capture.window, window))
+                return true;
 
-            if (events.Count < capacity)
-                events.Enqueue(input.Value);
-            else
-                Interlocked.Increment(ref droppedEvents);
+            var suppress = false;
+            if (input.DeviceId is { } id)
+            {
+                if (input.Kind == BmsControllerEventKind.Disconnected || remapped)
+                {
+                    capture.pendingReleases.RemoveWhere(edge => edge.Device == id);
+                    if (capture.assignment?.Device == id)
+                        capture.assignment = null;
+                }
+                else if (input.Kind is BmsControllerEventKind.Button or BmsControllerEventKind.Axis)
+                {
+                    var axis = input.Kind == BmsControllerEventKind.Axis;
+                    var key = (id, gamepad, axis, input.Channel);
+                    var selected = capture.assignment?.Select(id, axis, input.Channel, gamepad, input.Value) == true;
+                    if (input.Value == 0)
+                        suppress = capture.pendingReleases.Remove(key) || (axis && selected);
+                    else if (selected)
+                    {
+                        capture.pendingReleases.Add(key);
+                        suppress = true;
+                    }
+                    else
+                        capture.pendingReleases.Remove(key);
+                }
+            }
+
+            if (!gamepad && !remapped && !capture.stopped && !capture.IsFaulted)
+            {
+                if (capture.events.Count < capture.capacity)
+                    capture.events.Enqueue(input with { Isolated = suppress });
+                else
+                    Interlocked.Increment(ref capture.droppedEvents);
+            }
+            return !suppress;
         }
     }
 
-    private static void observeSdl3(object __instance, in SDL_Event __0)
+    private static bool observeSdl3(object __instance, in SDL_Event __0)
     {
         var capture = Volatile.Read(ref active);
-        if (capture == null || capture.IsFaulted || !ReferenceEquals(capture.window, __instance))
-            return;
+        if (capture == null || !ReferenceEquals(capture.window, __instance))
+            return true;
 
         try
         {
-            // An SDL gamepad can publish both representations of one physical edge.
-            capture.enqueue(__0.Type switch
+            return __0.Type switch
             {
-                SDL_EventType.SDL_EVENT_JOYSTICK_ADDED => new(BmsControllerEventKind.Connected, (uint)__0.jdevice.which, __0.jdevice.timestamp),
-                SDL_EventType.SDL_EVENT_JOYSTICK_REMOVED => new(BmsControllerEventKind.Disconnected, (uint)__0.jdevice.which, __0.jdevice.timestamp),
+                SDL_EventType.SDL_EVENT_JOYSTICK_ADDED => dispatch(__instance, new(BmsControllerEventKind.Connected, (uint)__0.jdevice.which, __0.jdevice.timestamp)),
+                SDL_EventType.SDL_EVENT_JOYSTICK_REMOVED => dispatch(__instance, new(BmsControllerEventKind.Disconnected, (uint)__0.jdevice.which, __0.jdevice.timestamp)),
                 SDL_EventType.SDL_EVENT_JOYSTICK_BUTTON_DOWN or SDL_EventType.SDL_EVENT_JOYSTICK_BUTTON_UP
-                    => new(BmsControllerEventKind.Button, (uint)__0.jbutton.which, __0.jbutton.timestamp, __0.jbutton.button, __0.jbutton.down ? (short)1 : (short)0),
-                SDL_EventType.SDL_EVENT_JOYSTICK_AXIS_MOTION => new(BmsControllerEventKind.Axis, (uint)__0.jaxis.which, __0.jaxis.timestamp, __0.jaxis.axis, __0.jaxis.value),
-                _ => null,
-            });
+                    => dispatch(__instance, new(BmsControllerEventKind.Button, (uint)__0.jbutton.which, __0.jbutton.timestamp, __0.jbutton.button, __0.jbutton.down ? (short)1 : (short)0)),
+                SDL_EventType.SDL_EVENT_JOYSTICK_AXIS_MOTION
+                    => dispatch(__instance, new(BmsControllerEventKind.Axis, (uint)__0.jaxis.which, __0.jaxis.timestamp, __0.jaxis.axis, __0.jaxis.value)),
+                SDL_EventType.SDL_EVENT_GAMEPAD_BUTTON_DOWN or SDL_EventType.SDL_EVENT_GAMEPAD_BUTTON_UP
+                    => dispatch(__instance, new(BmsControllerEventKind.Button, (uint)__0.gbutton.which, __0.gbutton.timestamp, __0.gbutton.button, __0.gbutton.down ? (short)1 : (short)0), gamepad: true),
+                SDL_EventType.SDL_EVENT_GAMEPAD_AXIS_MOTION
+                    => dispatch(__instance, new(BmsControllerEventKind.Axis, (uint)__0.gaxis.which, __0.gaxis.timestamp, __0.gaxis.axis, __0.gaxis.value), gamepad: true),
+                SDL_EventType.SDL_EVENT_GAMEPAD_REMAPPED => dispatch(__instance, new(BmsControllerEventKind.Connected, (uint)__0.gdevice.which, __0.gdevice.timestamp), remapped: true),
+                _ => true,
+            };
         }
         catch (Exception exception)
         {
             capture.fail(exception);
+            return true;
         }
     }
 
-    private static void observeSdl2(object __instance, in Sdl2.SDL_Event __0)
+    private static bool observeSdl2(object __instance, in Sdl2.SDL_Event __0)
     {
         var capture = Volatile.Read(ref active);
-        if (capture == null || capture.IsFaulted || !ReferenceEquals(capture.window, __instance))
-            return;
+        if (capture == null || !ReferenceEquals(capture.window, __instance))
+            return true;
 
         try
         {
-            // SDL2 uses an index for additions and a connection ID everywhere else.
-            capture.enqueue(__0.type switch
+            return __0.type switch
             {
-                Sdl2.SDL_EventType.SDL_JOYDEVICEADDED => new(BmsControllerEventKind.Connected, capture.resolveSdl2DeviceIndex(__0.jdevice.which), __0.jdevice.timestamp * nanoseconds_per_millisecond),
-                Sdl2.SDL_EventType.SDL_JOYDEVICEREMOVED => new(BmsControllerEventKind.Disconnected, (uint)__0.jdevice.which, __0.jdevice.timestamp * nanoseconds_per_millisecond),
+                Sdl2.SDL_EventType.SDL_JOYDEVICEADDED => dispatch(__instance, new(BmsControllerEventKind.Connected, capture.IsFaulted ? null : capture.resolveSdl2DeviceIndex(__0.jdevice.which), __0.jdevice.timestamp * nanoseconds_per_millisecond)),
+                Sdl2.SDL_EventType.SDL_JOYDEVICEREMOVED => dispatch(__instance, new(BmsControllerEventKind.Disconnected, (uint)__0.jdevice.which, __0.jdevice.timestamp * nanoseconds_per_millisecond)),
                 Sdl2.SDL_EventType.SDL_JOYBUTTONDOWN or Sdl2.SDL_EventType.SDL_JOYBUTTONUP
-                    => new(BmsControllerEventKind.Button, (uint)__0.jbutton.which, __0.jbutton.timestamp * nanoseconds_per_millisecond, __0.jbutton.button, __0.jbutton.state),
-                Sdl2.SDL_EventType.SDL_JOYAXISMOTION => new(BmsControllerEventKind.Axis, (uint)__0.jaxis.which, __0.jaxis.timestamp * nanoseconds_per_millisecond, __0.jaxis.axis, __0.jaxis.axisValue),
-                _ => null,
-            });
+                    => dispatch(__instance, new(BmsControllerEventKind.Button, (uint)__0.jbutton.which, __0.jbutton.timestamp * nanoseconds_per_millisecond, __0.jbutton.button, __0.jbutton.state)),
+                Sdl2.SDL_EventType.SDL_JOYAXISMOTION
+                    => dispatch(__instance, new(BmsControllerEventKind.Axis, (uint)__0.jaxis.which, __0.jaxis.timestamp * nanoseconds_per_millisecond, __0.jaxis.axis, __0.jaxis.axisValue)),
+                Sdl2.SDL_EventType.SDL_CONTROLLERBUTTONDOWN or Sdl2.SDL_EventType.SDL_CONTROLLERBUTTONUP
+                    => dispatch(__instance, new(BmsControllerEventKind.Button, (uint)__0.cbutton.which, __0.cbutton.timestamp * nanoseconds_per_millisecond, __0.cbutton.button, __0.cbutton.state), gamepad: true),
+                Sdl2.SDL_EventType.SDL_CONTROLLERAXISMOTION
+                    => dispatch(__instance, new(BmsControllerEventKind.Axis, (uint)__0.caxis.which, __0.caxis.timestamp * nanoseconds_per_millisecond, __0.caxis.axis, __0.caxis.axisValue), gamepad: true),
+                Sdl2.SDL_EventType.SDL_CONTROLLERDEVICEREMAPPED => dispatch(__instance, new(BmsControllerEventKind.Connected, (uint)__0.cdevice.which, __0.cdevice.timestamp * nanoseconds_per_millisecond), remapped: true),
+                _ => true,
+            };
         }
         catch (Exception exception)
         {
             capture.fail(exception);
+            return true;
         }
     }
 

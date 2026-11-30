@@ -472,4 +472,53 @@
   <data name="table_data_request_failed" xml:space="preserve"><value>Could not download table data. Check your connection and try again.</value></data>
   <data name="table_replacement_failed" xml:space="preserve"><value>The table being updated is no longer available. Import it again.</value></data>
   <data name="table_cache_failed" xml:space="preserve"><value>Could not save the difficulty table cache. The import was not applied.</value></data>
+  <data name="controller_keyboard" xml:space="preserve"><value>Keyboard</value></data>
+  <data name="controller_group" xml:space="preserve"><value>Controller</value></data>
+  <data name="controller_device" xml:space="preserve"><value>BMS / PMS Controller</value></data>
+  <data name="controller_enabled" xml:space="preserve"><value>Enable BMS / PMS controller support</value></data>
+  <data name="controller_unavailable" xml:space="preserve"><value>The controller is unavailable for this operation.</value></data>
+  <data name="controller_unnamed" xml:space="preserve"><value>Controller profile</value></data>
+  <data name="controller_unassigned" xml:space="preserve"><value>Unassigned</value></data>
+  <data name="controller_profile" xml:space="preserve"><value>Controller profile</value></data>
+  <data name="controller_player" xml:space="preserve"><value>Player {0}</value></data>
+  <data name="controller_firmware_name" xml:space="preserve"><value>{0} · Firmware {1}</value></data>
+  <data name="controller_connection_name" xml:space="preserve"><value>{0} · Connection {1}</value></data>
+  <data name="controller_axis" xml:space="preserve"><value>Axis {0}</value></data>
+  <data name="controller_axis_label" xml:space="preserve"><value>Scratch axis</value></data>
+  <data name="controller_axis_reading" xml:space="preserve"><value>Axis {0} · value {1} · direction {2:+0;-0;0}</value></data>
+  <data name="controller_button" xml:space="preserve"><value>Button {0}</value></data>
+  <data name="controller_button_join" xml:space="preserve"><value>{0}, {1}</value></data>
+  <data name="controller_button_reading" xml:space="preserve"><value>Button {0} · {1}</value></data>
+  <data name="controller_pressed" xml:space="preserve"><value>Pressed</value></data>
+  <data name="controller_released" xml:space="preserve"><value>Released</value></data>
+  <data name="controller_action_binding" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="controller_clear_action" xml:space="preserve"><value>Clear {0}</value></data>
+  <data name="controller_assigned" xml:space="preserve"><value>Assignment saved</value></data>
+  <data name="controller_cancel" xml:space="preserve"><value>Cancel assignment</value></data>
+  <data name="controller_conflict" xml:space="preserve"><value>This button is already assigned to another action in this profile.</value></data>
+  <data name="controller_press_button" xml:space="preserve"><value>Press a button on the controller.</value></data>
+  <data name="controller_move_disk" xml:space="preserve"><value>Move the selected scratch disk.</value></data>
+  <data name="controller_connected" xml:space="preserve"><value>Controller connected</value></data>
+  <data name="controller_disconnected" xml:space="preserve"><value>Controller disconnected</value></data>
+  <data name="controller_monitor" xml:space="preserve"><value>Monitor inputs</value></data>
+  <data name="controller_stop_monitor" xml:space="preserve"><value>Stop monitoring</value></data>
+  <data name="controller_create_bms" xml:space="preserve"><value>Create BMS controller profile</value></data>
+  <data name="controller_create_pms" xml:space="preserve"><value>Create PMS controller profile</value></data>
+  <data name="controller_add_firmware" xml:space="preserve"><value>Save as another firmware mode</value></data>
+  <data name="controller_identify" xml:space="preserve"><value>Identify by pressing a button</value></data>
+  <data name="controller_disk" xml:space="preserve"><value>Scratch disk</value></data>
+  <data name="controller_scratch_type" xml:space="preserve"><value>Scratch type</value></data>
+  <data name="controller_analog" xml:space="preserve"><value>Analog</value></data>
+  <data name="controller_digital" xml:space="preserve"><value>Digital</value></data>
+  <data name="controller_no_scratch" xml:space="preserve"><value>No scratch</value></data>
+  <data name="controller_deadzone" xml:space="preserve"><value>Scratch Deadzone</value></data>
+  <data name="controller_deadzone_hint" xml:space="preserve"><value>At 50% the nominal movement is 7.5°. At 100% it is 15°.</value></data>
+  <data name="controller_invert" xml:space="preserve"><value>Invert scratch direction</value></data>
+  <data name="controller_calibrate" xml:space="preserve"><value>Calibrate scratch</value></data>
+  <data name="controller_finish_calibration" xml:space="preserve"><value>Finish calibration</value></data>
+  <data name="controller_calibration" xml:space="preserve"><value>Calibration · {0} units per turn · period {1}</value></data>
+  <data name="controller_calibration_unavailable" xml:space="preserve"><value>Calibration could not establish a reliable range. Check the selected axis and firmware mode.</value></data>
+  <data name="controller_rotate_once" xml:space="preserve"><value>Turn the disk slowly once in the same direction, then finish calibration.</value></data>
+  <data name="controller_conventional_conflict" xml:space="preserve"><value>Saved. This control also matches a conventional binding.</value></data>
+  <data name="controller_period" xml:space="preserve"><value>Known firmware period (optional)</value></data>
 </root>
