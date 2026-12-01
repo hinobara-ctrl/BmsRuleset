@@ -2,19 +2,18 @@ using System;
 using System.Linq;
 using System.Collections.Generic;
 using osu.Framework.Allocation;
-using osu.Framework.Graphics;
-using osu.Framework.Graphics.Containers;
+using osu.Framework.Bindables;
 using osu.Framework.Input.Bindings;
 using osu.Game.Database;
 using osu.Game.Input.Bindings;
 using osu.Framework.Localisation;
-using osu.Game.Overlays;
 using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.Settings.Sections.Input;
 using osu.Game.Rulesets.BmsRuleset.BmsParser;
 using osu.Game.Rulesets.BmsRuleset.Gameplay.Configuration;
 using osu.Game.Rulesets.BmsRuleset.IO.Input;
 using osu.Game.Rulesets.BmsRuleset.Localisation;
+using osuTK;
 
 namespace osu.Game.Rulesets.BmsRuleset.UI.Settings;
 
@@ -27,17 +26,25 @@ internal sealed partial class BmsControllerVariantSettings(
     protected override LocalisableString Header => new BmsRuleset().GetVariantName((int)variant);
     private static readonly BmsControllerSlot automatic = new(Guid.Empty, new Guid("00000000-0000-0000-0000-000000000001"));
     private bool doublePlay => BmsControllerSetup.IsDoublePlay(variant);
+    private readonly BindableBool enabled = new();
+    private BmsAction? assigning;
 
     protected override void LoadComplete()
     {
+        FlowContent.Spacing = new Vector2(0, 3);
         base.LoadComplete();
         group.Collapsed += Stop;
+        Config?.BindWith(BmsRulesetSetting.ControllerSupportEnabled, enabled);
+        enabled.ValueChanged += change => { if (!change.NewValue) Stop(); };
     }
 
     protected override void Dispose(bool isDisposing)
     {
         if (isDisposing)
+        {
             group.Collapsed -= Stop;
+            enabled.UnbindAll();
+        }
         base.Dispose(isDisposing);
     }
 
@@ -77,41 +84,19 @@ internal sealed partial class BmsControllerVariantSettings(
                 var label = mappedAxis is { } axis ? BmsStrings.ControllerAxis(axis + 1)
                     : buttons.Length > 0 ? buttons.Aggregate(BmsStrings.ControllerButtonJoin) : BmsStrings.ControllerUnassigned;
                 var assigned = buttons.Length > 0 || mappedAxis.HasValue;
-                var bind = new SettingsButtonV2
-                {
-                    Text = BmsStrings.ControllerActionBinding(ActionName(action), label),
-                    TooltipText = disk is { Kind: BmsControllerScratchKind.Analog, Axis: not null } ? BmsStrings.ControllerAnalogSharedBinding : default,
-                    Action = () => assign(profiles, chosen, action),
-                    Width = assigned ? 0.78f : 1,
-                    Height = 34,
-                    Padding = default,
-                };
-                var row = new FillFlowContainer
-                {
-                    RelativeSizeAxes = Axes.X,
-                    AutoSizeAxes = Axes.Y,
-                    Direction = FillDirection.Horizontal,
-                    Padding = SettingsPanel.CONTENT_PADDING,
-                    Child = bind,
-                };
-                if (assigned)
-                    row.Add(new SettingsButtonV2
+                var pending = Capture != null && assigning == action;
+                var row = new BmsControllerBindingRow(action, label, pending, mappedAxis.HasValue,
+                    disk is { Kind: BmsControllerScratchKind.Analog, Axis: not null } ? BmsStrings.ControllerAnalogSharedBinding : default,
+                    pending ? Stop : () => assign(profiles, chosen, action), assigned ? () =>
                     {
-                        Text = BmsStrings.ControllerClear,
-                        TooltipText = mappedAxis.HasValue ? BmsStrings.ControllerAnalogSharedBinding : BmsStrings.ControllerClearAction(ActionName(action)),
-                        Width = 0.22f,
-                        Height = bind.Height,
-                        Padding = new MarginPadding { Left = 4 },
-                        Action = () =>
+                        Stop();
+                        update(chosen.Id, setup => setup with
                         {
-                            Stop();
-                            update(chosen.Id, setup => setup with
-                            {
-                                Buttons = setup.Buttons.Where(binding => binding.Action != action).ToArray(),
-                                Scratch = setup.Scratch.Where(binding => binding.Action != forward(action)).ToArray(),
-                            });
-                        },
-                    });
+                            Buttons = setup.Buttons.Where(binding => binding.Action != action).ToArray(),
+                            Scratch = setup.Scratch.Where(binding => binding.Action != forward(action)).ToArray(),
+                        });
+                    } : null);
+                row.Assign.Enabled.BindTo(enabled);
                 Add(row);
             }
             Add(new ResetButton
@@ -243,8 +228,15 @@ internal sealed partial class BmsControllerVariantSettings(
             return;
         }
 
+        uint? targetDevice = null;
         if (!Start(input =>
         {
+            if (input.Kind == BmsControllerEventKind.Disconnected && targetDevice.HasValue && input.DeviceId == targetDevice)
+            {
+                Stop();
+                Status.Text = BmsStrings.ControllerDisconnected;
+                return;
+            }
             if (!input.Isolated || input.Value == 0)
                 return;
             var keys = Capture!.GetAssignmentKeys(input.Channel);
@@ -263,13 +255,15 @@ internal sealed partial class BmsControllerVariantSettings(
         }))
             return;
 
-        if (Connected(profiles, setup.Devices[slot]) is not { } id || !Capture!.TryBeginAssignment(id))
+        targetDevice = Connected(profiles, setup.Devices[slot]);
+        if (targetDevice is not { } id || !Capture!.TryBeginAssignment(id))
         {
             Stop();
             Status.Text = BmsStrings.ControllerUnavailable;
         }
         else
         {
+            assigning = action;
             Status.Text = BmsStrings.ControllerPressButton;
             Scheduler.AddOnce(Render);
         }

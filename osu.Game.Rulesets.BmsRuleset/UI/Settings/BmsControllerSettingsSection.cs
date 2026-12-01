@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
-using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Localisation;
@@ -203,5 +202,4 @@ internal abstract partial class BmsControllerSettingsSection : SettingsSubsectio
         private readonly Func<T, LocalisableString> label = text;
     }
 
-    protected static LocalisableString ActionName(BmsAction action) => action.GetLocalisableDescription();
 }

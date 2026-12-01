@@ -100,6 +100,7 @@ internal sealed partial class BmsControllerDeviceSettings(BindableBool enabled) 
             calibration = null;
             Render();
         });
+        Add(Status);
 
         if (Capture != null)
         {
@@ -145,7 +146,6 @@ internal sealed partial class BmsControllerDeviceSettings(BindableBool enabled) 
                 && setup.Variant is not (BmsLayoutVariant.Pms9K or BmsLayoutVariant.Pms9KDouble))))
             renderDisk(profiles, mode);
 
-        Add(Status);
     }
 
     private void renderDisk(BmsControllerProfiles profiles, BmsControllerFirmware mode)

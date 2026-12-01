@@ -3,6 +3,7 @@ using System;
 using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Allocation;
+using osu.Framework.Extensions;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Input.StateChanges;
 using osu.Framework.Platform;
@@ -180,11 +181,11 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
                 .SequenceEqual(new[] { new BmsControllerButtonBinding(0, 0, BmsAction.Key1) }));
         AddAssert("the assignment and its clear control occupy one row", () =>
         {
-            var actions = seven.ChildrenOfType<SettingsButtonV2>().ToArray();
-            var assigned = actions.Single(button => button.Text.ToString() ==
-                BmsStrings.ControllerActionBinding(BmsStrings.ActionKey1, BmsStrings.ControllerButton(1)).ToString());
-            var clear = actions.Single(button => button.TooltipText.ToString() == BmsStrings.ControllerClearAction(BmsStrings.ActionKey1).ToString());
-            return assigned.Parent == clear.Parent && clear.Text.ToString() == BmsStrings.ControllerClear.ToString();
+            var row = bindingRow(BmsAction.Key1);
+            var caption = row.ChildrenOfType<FormFieldCaption>().Single();
+            return row.Assign.Text.ToString() == "BUTTON 1" && row.ClearBinding is { } clear
+                && row.Assign.Parent == clear.Parent && clear.TooltipText.ToString() == "Clear Key 1"
+                && caption.ScreenSpaceDrawQuad.Centre.X < row.Assign.ScreenSpaceDrawQuad.Centre.X;
         });
 
         AddStep("complete the release and close during another capture", () =>
@@ -243,8 +244,7 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
             virtualWindow!.SetButton(selected, 4, false);
             Assert.That(virtualWindow.ReadStandardInput().OfType<JoystickButtonInput>(), Is.Empty);
             Assert.That(virtualWindow.UpdateSubscriptions, Is.Zero);
-            seven.ChildrenOfType<SettingsButtonV2>().Single(button => button.TooltipText.ToString() ==
-                BmsStrings.ControllerClearAction(BmsStrings.ActionScratchReverse).ToString()).Action();
+            bindingRow(BmsAction.ScratchReverse).ClearBinding!.Action();
             setDisk(new(BmsControllerScratchKind.Analog));
         });
         AddStep("ask for an analog scratch binding before selecting an axis", () => bindingButton(BmsStrings.ActionScratchReverse)!.Action());
@@ -290,8 +290,9 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
                 Is.EqualTo(new[] { new BmsControllerScratchBinding(0, 0, BmsAction.Scratch) }));
         });
         AddUntilStep("both analog directions and their clear controls explain the shared assignment", () =>
-            seven.ChildrenOfType<SettingsButtonV2>().Count(control => control.TooltipText.ToString() ==
-                "Scratch and Reverse Scratch share this analog axis. Assigning or clearing either direction changes both.") == 4);
+            new[] { bindingRow(BmsAction.Scratch), bindingRow(BmsAction.ScratchReverse) }.All(row =>
+                row.Assign.TooltipText.ToString() == "Scratch and Reverse Scratch share this analog axis. Assigning or clearing either direction changes both."
+                && row.ClearBinding?.TooltipText.ToString() == row.Assign.TooltipText.ToString()));
         AddStep("choose Unassigned for the previously configured 7K layout", () =>
             seven.ChildrenOfType<SettingsDropdown<BmsControllerSlot>>().Single().Current.Value = default);
         AddAssert("7K stores an explicit disable while preserving its binding and calibration", () =>
@@ -323,14 +324,20 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
             seven.ChildrenOfType<ResetButton>().Single().Action();
             Assert.That(config.GetControllerProfiles()!.Setups.Single(setup => setup.Id == setupId).Buttons, Is.Empty);
             Assert.That(conventional(), Is.EqualTo(before));
-            panel.Hide();
-            Game.Settings.Hide();
-            RestoreTestWindow();
         });
+        AddStep("begin a new binding before unplugging either controller", () => bindingRow(BmsAction.Key2).Assign.Action());
+        AddUntilStep("the compact binding displays its pending state", () => bindingRow(BmsAction.Key2).Assign.Text.ToString() == "WAITING…");
+        AddStep("disconnect the other virtual controller", () => virtualWindow!.DetachJoystick((SDL.SDL_JoystickID)other));
+        AddAssert("an unrelated disconnect leaves the assignment pending", () => bindingRow(BmsAction.Key2).Assign.Text.ToString() == "WAITING…");
+        AddStep("disconnect the selected controller", () => virtualWindow!.DetachJoystick((SDL.SDL_JoystickID)selected));
+        AddUntilStep("disconnect clears the pending binding and unsubscribes capture", () =>
+            bindingRow(BmsAction.Key2).Assign.Text.ToString() == "UNASSIGNED" && virtualWindow!.UpdateSubscriptions == 0);
+        AddStep("close panels and restore the host", () => { panel.Hide(); Game.Settings.Hide(); RestoreTestWindow(); });
 
-        SettingsButtonV2? bindingButton(osu.Framework.Localisation.LocalisableString action, osu.Framework.Localisation.LocalisableString? assignment = null) =>
-            seven.ChildrenOfType<SettingsButtonV2>().FirstOrDefault(button =>
-                button.Text.ToString() == BmsStrings.ControllerActionBinding(action, assignment ?? BmsStrings.ControllerUnassigned).ToString());
+        BmsControllerBindingRow bindingRow(BmsAction action) => seven.ChildrenOfType<BmsControllerBindingRow>().Single(row => row.BoundAction == action);
+        BmsControllerBindingRow.BindingBadge? bindingButton(osu.Framework.Localisation.LocalisableString action, osu.Framework.Localisation.LocalisableString? assignment = null) =>
+            seven.ChildrenOfType<BmsControllerBindingRow>().FirstOrDefault(row => row.FilterTerms.First().ToString() == action.ToString()
+                && row.Binding.ToString() == (assignment ?? BmsStrings.ControllerUnassigned).ToString())?.Assign;
         bool statusContains(string text) => seven.ChildrenOfType<osu.Game.Graphics.Sprites.OsuSpriteText>().Any(label => label.Text.ToString().Contains(text));
         BmsControllerDeviceSettings deviceSettings() => Game.Settings.ChildrenOfType<BmsControllerDeviceSettings>().Single();
         void openDeviceSettings()
@@ -397,6 +404,9 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
             panel.SectionsContainer.ScrollTo(controls);
         });
         AddUntilStep("the side selectors show different profiles", () => sides().SequenceEqual(new[] { a, b }));
+        AddAssert("controller actions use native captions and form backgrounds", () =>
+            controls.ChildrenOfType<FormFieldCaption>().Any(caption => caption.Caption.ToString() == p1Action.GetLocalisableDescription().ToString())
+            && controls.ChildrenOfType<FormControlBackground>().Any());
         AddStep("unassign P1", () => select(0, default));
         AddUntilStep("P2 stays displayed on the right with its original button", () => sides().SequenceEqual(new[] { default, b })
             && chosen().Player == 2 && chosen().Buttons.SequenceEqual(new[] { new BmsControllerButtonBinding(0, 3, p2Action) }));
@@ -413,15 +423,13 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
         AddUntilStep("only P2 is assigned again", () => sides().SequenceEqual(new[] { default, b }) && chosen().Player == 2);
         if (!pms)
         {
-            var label = BmsStrings.ActionP2Scratch;
             AddStep("assign P2 Scratch using the SP controller's only calibrated disk", () =>
-                controls.ChildrenOfType<SettingsButtonV2>().Single(button => button.Text.ToString() ==
-                    BmsStrings.ControllerActionBinding(label, BmsStrings.ControllerUnassigned).ToString()).Action());
+                controls.ChildrenOfType<BmsControllerBindingRow>().Single(row => row.BoundAction == BmsAction.P2Scratch
+                    && row.Binding.ToString() == "Unassigned").Assign.Action());
             AddAssert("P2 Scratch saved disk zero instead of requesting a digital button", () =>
                 chosen().Scratch.SequenceEqual(new[] { new BmsControllerScratchBinding(0, 0, BmsAction.P2Scratch) }));
             AddUntilStep("the binding row shows the first physical axis", () =>
-                controls.ChildrenOfType<SettingsButtonV2>().Any(button => button.Text.ToString() ==
-                    BmsStrings.ControllerActionBinding(label, BmsStrings.ControllerAxis(1)).ToString()));
+                controls.ChildrenOfType<BmsControllerBindingRow>().Any(row => row.BoundAction == BmsAction.P2Scratch && row.Assign.Text.ToString() == "AXIS 1"));
         }
         AddStep("select the same physical profile on P1", () => select(0, b));
         AddUntilStep("one physical device covers both sides with its original two buttons", () => sides().SequenceEqual(new[] { b, b })
@@ -486,6 +494,14 @@ public partial class TestSceneBmsControllerSettings : OsuGameTestScene
             virtualWindow.SetAxis(selected, 0, 3902);
         });
         AddUntilStep("the uncalibrated axis only displays raw values", () => hadReading(BmsStrings.ControllerAxisRawReading(1, 3902)));
+        AddAssert("the raw reading directly follows Stop monitoring", () =>
+        {
+            var stop = button(BmsStrings.ControllerStopMonitor);
+            var controls = ((FillFlowContainer)stop.Parent!).Children.ToArray();
+            var reading = device.ChildrenOfType<osu.Game.Graphics.Sprites.OsuSpriteText>()
+                .Single(text => text.Text.ToString() == "Axis 1 · raw value 3902");
+            return Array.IndexOf(controls, reading) == Array.IndexOf(controls, stop) + 1;
+        });
         AddStep("return the calibration channel to its neutral position", () =>
         {
             virtualWindow!.SetAxis(selected, 0, 0);

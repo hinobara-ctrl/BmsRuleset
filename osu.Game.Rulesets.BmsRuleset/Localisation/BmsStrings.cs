@@ -905,13 +905,11 @@ public static class BmsStrings
     public static LocalisableString ControllerAxisRawReading(int axis, int value) => get("controller_axis_raw_reading", axis, value);
     public static LocalisableString ControllerUnitsPerTurn => get("controller_units_per_turn");
     public static LocalisableString ControllerUnitsPerTurnHint => get("controller_units_per_turn_hint");
-    public static LocalisableString ControllerClear => get("controller_clear");
     public static LocalisableString ControllerButton(int button) => get("controller_button", button);
     public static LocalisableString ControllerButtonJoin(LocalisableString first, LocalisableString second) => get("controller_button_join", first, second);
     public static LocalisableString ControllerButtonReading(int button, LocalisableString state) => get("controller_button_reading", button, state);
     public static LocalisableString ControllerPressed => get("controller_pressed");
     public static LocalisableString ControllerReleased => get("controller_released");
-    public static LocalisableString ControllerActionBinding(LocalisableString action, LocalisableString binding) => get("controller_action_binding", action, binding);
     public static LocalisableString ControllerClearAction(LocalisableString action) => get("controller_clear_action", action);
     public static LocalisableString ControllerAssigned => get("controller_assigned");
     public static LocalisableString ControllerSaveFailed => get("controller_save_failed");
@@ -920,6 +918,7 @@ public static class BmsStrings
     public static LocalisableString ControllerCancel => get("controller_cancel");
     public static LocalisableString ControllerConflict => get("controller_conflict");
     public static LocalisableString ControllerPressButton => get("controller_press_button");
+    public static LocalisableString ControllerWaiting => get("controller_waiting");
     public static LocalisableString ControllerConnected => get("controller_connected");
     public static LocalisableString ControllerDisconnected => get("controller_disconnected");
     public static LocalisableString ControllerMonitor => get("controller_monitor");
