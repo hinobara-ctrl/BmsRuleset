@@ -17,6 +17,7 @@ public partial class BmsReplayRecorder(
 {
     private readonly Replay replay = score.Replay;
     private BmsReplayFrame? terminal;
+    private BmsReplayFrame? lastControllerFrame;
     private BmsInputManager? inputManager;
     private double inputTime => inputManager?.ControllerActionTime ?? Time.Current;
 
@@ -33,11 +34,12 @@ public partial class BmsReplayRecorder(
 
         if (important || replay.Frames.Count == 0)
             base.RecordFrame(important);
-        if (replay.Frames.LastOrDefault() is BmsReplayFrame last && last.Time < inputTime)
+        var time = inputTime;
+        if (replay.Frames.LastOrDefault() is BmsReplayFrame last && (last == lastControllerFrame ? last.Time < time : last.Time != time))
         {
             // One mutable endpoint preserves early termination without accumulating idle samples.
             terminal ??= new BmsReplayFrame();
-            terminal.Time = inputTime;
+            terminal.Time = time;
             terminal.Actions.Clear();
             terminal.Actions.AddRange(last.Actions);
             replay.Frames.Add(terminal);
@@ -49,9 +51,13 @@ public partial class BmsReplayRecorder(
         if (previousFrame is BmsReplayFrame previous && previous.Actions.Count == actions.Count && previous.Actions.All(actions.Contains))
             return null;
 
-        return new BmsReplayFrame(inputTime, actions.ToArray())
+        var frame = new BmsReplayFrame(inputTime, actions.ToArray())
         {
             Algorithm = previousFrame == null ? algorithm : BmsJudgementAlgorithm.Combo,
         };
+
+        // A controller edge can occupy the next representable instant after the current checkpoint.
+        lastControllerFrame = inputManager?.ControllerActionTime.HasValue == true ? frame : null;
+        return frame;
     }
 }

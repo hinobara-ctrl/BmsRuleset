@@ -61,6 +61,24 @@ public partial class BmsReplayFrameTest
     }
 
     [Test]
+    public void ConventionalRecorderKeepsTheUpstreamEndpointOnRewind()
+    {
+        var score = new Score();
+        var source = new ManualClock { CurrentTime = 500 };
+        var clock = new FramedClock(source);
+        using var recorder = new TestRecorder(score, BmsJudgementAlgorithm.Combo) { Clock = clock };
+        score.Replay.Frames.Add(new BmsReplayFrame(1000, BmsAction.Key1));
+
+        clock.ProcessFrame();
+        recorder.RecordFrame(false);
+
+        Assert.That(score.Replay.Frames, Has.Count.EqualTo(2));
+        var endpoint = (BmsReplayFrame)score.Replay.Frames[1];
+        Assert.That(endpoint.Time, Is.EqualTo(500));
+        Assert.That(endpoint.Actions, Is.EqualTo(new[] { BmsAction.Key1 }));
+    }
+
+    [Test]
     public void TestActionOrderChangesDoNotCreateAnOperation()
     {
         using var recorder = new TestRecorder(new Score(), BmsJudgementAlgorithm.Combo) { Clock = new FramedClock(new ManualClock()) };
