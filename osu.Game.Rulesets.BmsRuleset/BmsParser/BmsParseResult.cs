@@ -35,6 +35,7 @@ public sealed record BmsParseResult(
     string? Banner = null,
     double? DefaultExRank = null)
 {
+    internal bool UsesBase62 { get; init; }
     public IReadOnlyList<BmsParsedHitObject> InvisibleNotes { get; init; } = [];
 
     internal BmsParseResult ShiftedBy(double offset)

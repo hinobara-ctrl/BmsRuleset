@@ -1,0 +1,14 @@
+#TITLE Extra Mode hold body and release
+#BPM 120
+#LNTYPE 1
+#VOLWAV 73
+#WAV01 key.wav
+#WAV02 release.wav
+#WAV04 other.wav
+#WAV05 silent-release.wav
+#00151:01000002
+#00152:04000002
+#00156:05000005
+#00101:00000102
+#00211:01
+#00213:02

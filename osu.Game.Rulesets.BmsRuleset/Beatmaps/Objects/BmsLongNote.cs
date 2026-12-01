@@ -9,6 +9,8 @@ public class BmsLongNote : BmsHitObject, IHasDuration
 
     public double Duration { get; set; }
 
+    internal long? EndTick { get; set; }
+
     internal double VisualScrollPositionAtEndTime { get; set; } = double.NaN;
 
     /// <summary>
@@ -41,6 +43,7 @@ public class BmsLongNote : BmsHitObject, IHasDuration
         if (target is BmsLongNote ln)
         {
             ln.Duration = Duration;
+            ln.EndTick = EndTick;
             ln.ScrollPositionAtEndTime = ScrollPositionAtEndTime;
             ln.TailSampleKey = TailSampleKey;
             ln.TailSampleVolume = TailSampleVolume;

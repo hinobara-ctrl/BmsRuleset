@@ -8,6 +8,7 @@ using osu.Framework.Configuration;
 using osu.Framework.Input;
 using osu.Framework.Platform;
 using osu.Game.Beatmaps;
+using osu.Game.Database;
 using osu.Game.Rulesets.BmsRuleset.Beatmaps;
 using osu.Game.Rulesets.BmsRuleset.Beatmaps.Objects;
 using osu.Game.Rulesets.BmsRuleset.Gameplay.Configuration;
@@ -39,6 +40,8 @@ public partial class BmsDrawableRuleset : DrawableRuleset<BmsHitObject>
     }
 
     internal BmsStageHudController StageHudController => field ??= new BmsStageHudController((BmsPlayfield)Playfield);
+
+    internal BmsScoreGraphDifferenceProvider ScoreGraphDifferenceProvider { get; } = new();
 
     internal BmsSamplePlayback SamplePlayback => samplePlayback;
 
@@ -78,6 +81,15 @@ public partial class BmsDrawableRuleset : DrawableRuleset<BmsHitObject>
     private HealthProcessor? healthProcessor { get; set; }
 
     [Resolved(CanBeNull = true)]
+    private RealmAccess? realm { get; set; }
+
+    [Resolved(CanBeNull = true)]
+    private ScoreManager? scoreManager { get; set; }
+
+    [Resolved(CanBeNull = true)]
+    private BeatmapManager? beatmapManager { get; set; }
+
+    [Resolved(CanBeNull = true)]
     private ScoreProcessor? scoreProcessor { get; set; }
 
     [Resolved(CanBeNull = true)]
@@ -105,6 +117,7 @@ public partial class BmsDrawableRuleset : DrawableRuleset<BmsHitObject>
         if (!isDisposing)
             return;
 
+        ScoreGraphDifferenceProvider.Dispose();
         completionController?.Dispose();
         completionController = null;
         settingsController?.Dispose();
@@ -188,6 +201,7 @@ public partial class BmsDrawableRuleset : DrawableRuleset<BmsHitObject>
     {
         base.Update();
 
+        ScoreGraphDifferenceProvider.Update();
         ((BmsInputManager)KeyBindingInputManager).MaintainControllers(host.Window, Config as BmsRulesetConfigManager,
             Settings.BmsControllerSettingsIntegration.Available && host.IsActive.Value && !IsPaused.Value && gameplayClockContainer?.IsPaused.Value != true && ReplayScore == null);
         audioController.Update();
@@ -233,6 +247,13 @@ public partial class BmsDrawableRuleset : DrawableRuleset<BmsHitObject>
         var beatmap = (BmsBeatmap)Beatmap;
 
         updateJudgementAlgorithm();
+        ScoreGraphDifferenceProvider.Initialise(
+            gameplayState,
+            gameplayState?.ScoreProcessor as BmsScoreProcessor,
+            realm,
+            scoreManager,
+            beatmapManager,
+            Config as BmsRulesetConfigManager);
 
         Overlays.Add(StageHudController);
         var input = (BmsInputManager)KeyBindingInputManager;

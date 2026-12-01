@@ -68,6 +68,7 @@ public class BmsBeatmapDecoder(Func<int, int>? randomValueSelector = null, BmsRe
         if (hitObject is BmsLongNote ln)
         {
             ln.Duration = parsedObject.Duration;
+            ln.EndTick = parsedObject.EndTick;
             ln.TailSampleKey = parsedObject.TailSampleKey;
             ln.TailSampleVolume = parsedObject.TailSampleVolume;
         }

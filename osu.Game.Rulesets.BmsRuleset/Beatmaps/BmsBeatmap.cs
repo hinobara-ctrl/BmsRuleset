@@ -28,6 +28,7 @@ public class BmsBeatmap : Beatmap<BmsHitObject>, IBmsBeatmap
     public double Total { get; set; }
 
     public BmsTimingMap? TimingMap { get; set; }
+    internal bool UsesBase62 { get; set; }
 
     public IReadOnlyDictionary<ushort, string> SampleDefinitions { get; set; } = new Dictionary<ushort, string>();
 

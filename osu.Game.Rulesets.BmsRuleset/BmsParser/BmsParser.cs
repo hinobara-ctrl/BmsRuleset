@@ -147,6 +147,7 @@ internal static partial class BmsChartParser
             state.Banner,
             state.DefaultExRank)
         {
+            UsesBase62 = state.UseBase62,
             InvisibleNotes = collectInvisibleNotes(state, totalColumns, measureStarts, timingMap),
         };
     }

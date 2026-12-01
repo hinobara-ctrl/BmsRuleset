@@ -43,6 +43,20 @@ public class BmsScoreGraphTest
     }
 
     [Test]
+    public void TestDifferenceCountersUseIndependentProvider()
+    {
+        var provider = new BmsScoreGraphDifferenceProvider();
+        var personalBestCounter = new BmsPersonalBestDifferenceCounter();
+        var targetCounter = new BmsTargetDifferenceCounter();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(personalBestCounter.GetDifference(provider), Is.SameAs(provider.PersonalBestDifference));
+            Assert.That(targetCounter.GetDifference(provider), Is.SameAs(provider.TargetDifference));
+        });
+    }
+
+    [Test]
     public void TestDefaultsToLeftSideOfHud()
     {
         var graph = new BmsScoreGraph();

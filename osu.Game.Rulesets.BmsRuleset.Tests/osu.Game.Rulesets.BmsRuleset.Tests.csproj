@@ -27,6 +27,8 @@
         <EmbeddedResource Include="reference_fixtures\long_note_p2_trace.json"/>
         <EmbeddedResource Include="reference_fixtures\judgement_p3_checkpoints.json"/>
         <EmbeddedResource Include="reference_fixtures\judgement_p3a07_core.json"/>
+        <EmbeddedResource Include="reference_fixtures\extra-mode\*.bms"/>
+        <EmbeddedResource Include="reference_fixtures\extra-mode\*.csv"/>
     </ItemGroup>
     <ItemGroup Label="BGA Video Routing Fixtures">
         <!-- Copied to the output dir so BmsBgaVideoFactoryTest can hand real file paths to the

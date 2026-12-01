@@ -265,6 +265,8 @@
   <data name="include_scratch_extra_description" xml:space="preserve"><value>是否允许 Extra Mode 将新增音符放置在皿轨。</value></data>
   <data name="extra_mode_level" xml:space="preserve"><value>密度等级</value></data>
   <data name="extra_mode_level_description" xml:space="preserve"><value>选择 Extra Mode 新增音符的自动或固定密度。</value></data>
+  <data name="keep_long_notes" xml:space="preserve"><value>保留长音符</value></data>
+  <data name="keep_long_notes_description" xml:space="preserve"><value>生成额外音符时保留长音符及其占用的轨道区间。</value></data>
   <data name="extra_mode_level_auto" xml:space="preserve"><value>自动</value></data>
   <data name="extra_mode_level_1" xml:space="preserve"><value>等级 1</value></data>
   <data name="extra_mode_level_2" xml:space="preserve"><value>等级 2</value></data>

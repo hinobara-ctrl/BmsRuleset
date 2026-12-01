@@ -230,6 +230,7 @@ public class BmsBeatmapConverter(IBeatmap beatmap, Ruleset ruleset) : BeatmapCon
             return false;
 
         converted.CopyBmsDataFrom(bmsSource);
+        converted.UsesBase62 = bmsSource is BmsDecodedBeatmap { UsesBase62: true } or BmsBeatmap { UsesBase62: true };
         return true;
     }
 

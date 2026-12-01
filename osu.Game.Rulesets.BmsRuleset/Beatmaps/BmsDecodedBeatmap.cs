@@ -21,6 +21,7 @@ internal class BmsDecodedBeatmap : Beatmap, IBmsBeatmap
     public double Total { get; set; }
 
     public BmsTimingMap? TimingMap { get; set; }
+    internal bool UsesBase62 { get; private set; }
 
     public IReadOnlyDictionary<ushort, string> SampleDefinitions { get; set; } = new Dictionary<ushort, string>();
 
@@ -58,6 +59,7 @@ internal class BmsDecodedBeatmap : Beatmap, IBmsBeatmap
         ExRank = parseResult.DefaultExRank;
         Total = parseResult.Total;
         SampleDefinitions = parseResult.SampleDefinitions;
+        UsesBase62 = parseResult.UsesBase62;
         BackgroundSampleEvents = parseResult.BackgroundSampleEvents;
         LongNoteTailSampleEvents = parseResult.LongNoteTailSampleEvents;
         InvisibleNotes = parseResult.InvisibleNotes.Select(n => new BmsInvisibleNote

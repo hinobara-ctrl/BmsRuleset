@@ -21,6 +21,7 @@ using osu.Game.Rulesets.BmsRuleset.Gameplay.Replays;
 using osu.Game.Rulesets.BmsRuleset.Gameplay.Scoring;
 using osu.Game.Rulesets.BmsRuleset.Gameplay.Scoring.Events;
 using osu.Game.Rulesets.BmsRuleset.Localisation;
+using osu.Game.Rulesets.BmsRuleset.UI.Gameplay;
 using osu.Game.Rulesets.BmsRuleset.UI.Ranking;
 using osu.Game.Rulesets.BmsRuleset.UI.SongSelect.Lamp;
 using osu.Game.Rulesets.Scoring;
@@ -122,9 +123,6 @@ public sealed partial class BmsScoreGraph : BmsHudComponent
     private readonly OsuSpriteText targetScoreText;
     private readonly OsuSpriteText targetDifferenceText;
     private readonly Dictionary<HitResult, JudgementCountTexts> judgementCountTexts = [];
-
-    internal Bindable<int> PersonalBestDifference { get; } = new();
-    internal Bindable<int> TargetDifference { get; } = new();
 
     private BmsScoreProcessor? scoreProcessor;
     private readonly Bindable<BmsScoreGraphTargetMode> targetMode = new(BmsScoreGraphTargetMode.NextRank);
@@ -357,7 +355,17 @@ public sealed partial class BmsScoreGraph : BmsHudComponent
         personalBestJudgementProgress.SetProgression([]);
 
         updateRankLines();
-        loadPersonalBest();
+        if ((drawableRuleset as BmsDrawableRuleset)?.ScoreGraphDifferenceProvider is { IsInitialised: true } differenceProvider)
+        {
+            personalBestFinalScore = differenceProvider.PersonalBestFinalScore;
+            personalBestProgression = differenceProvider.PersonalBestProgression;
+            personalBestJudgementProgress.SetProgression(CreateJudgementProgression(differenceProvider.PersonalBestJudgementEvents));
+        }
+        else
+        {
+            loadPersonalBest();
+        }
+
         updateTarget();
     }
 
@@ -607,8 +615,6 @@ public sealed partial class BmsScoreGraph : BmsHudComponent
         personalBestDifferenceText.Text = BmsStrings.ScoreGraphDifference(currentScore - personalBestScore);
         targetScoreText.Text = BmsStrings.ScoreGraphExScore(targetScore);
         targetDifferenceText.Text = BmsStrings.ScoreGraphDifference(currentScore - targetScore);
-        PersonalBestDifference.Value = currentScore - personalBestScore;
-        TargetDifference.Value = currentScore - targetScore;
 
         currentBar.SetScores(currentScore, currentScore, maximumExScore);
         personalBestBar.SetScores(personalBestScore, personalBestFinalScore, maximumExScore);

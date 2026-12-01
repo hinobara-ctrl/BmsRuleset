@@ -264,6 +264,8 @@
   <data name="include_scratch_extra_description" xml:space="preserve"><value>Whether Extra Mode may place added notes in scratch lanes.</value></data>
   <data name="extra_mode_level" xml:space="preserve"><value>Density Level</value></data>
   <data name="extra_mode_level_description" xml:space="preserve"><value>Select automatic or fixed density for the notes added by Extra Mode.</value></data>
+  <data name="keep_long_notes" xml:space="preserve"><value>Keep Long Notes</value></data>
+  <data name="keep_long_notes_description" xml:space="preserve"><value>Keep long notes and their occupied lanes when generating extra notes.</value></data>
   <data name="extra_mode_level_auto" xml:space="preserve"><value>Auto</value></data>
   <data name="extra_mode_level_1" xml:space="preserve"><value>Level 1</value></data>
   <data name="extra_mode_level_2" xml:space="preserve"><value>Level 2</value></data>

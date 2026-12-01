@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using osu.Framework.Utils;
 using osu.Game.Rulesets.BmsRuleset.Beatmaps.Objects;
 using osu.Game.Rulesets.BmsRuleset.BmsParser;
 using osu.Game.Rulesets.BmsRuleset.Gameplay.Mods;
+using osu.Game.Rulesets.Objects;
 
 namespace osu.Game.Rulesets.BmsRuleset.Beatmaps;
 
@@ -21,7 +23,7 @@ internal static class BmsExtraChartProcessor
         if (playableNotes.Length == 0 || beatmap.BackgroundSampleEvents.Count == 0)
             return;
 
-        var originalNoteTimesByLane = createNoteTimesByLane(playableNotes, beatmap.LayoutVariant);
+        var (originalNoteTimesByLane, occupiedIntervalsByLane) = createLaneTiming(beatmap.HitObjects, beatmap.LayoutVariant);
         var latestAddedNoteTimeByLane = new double?[20];
         var candidateColumns = Enumerable.Range(0, beatmap.TotalColumns)
             .Where(column => includeScratch || !BmsLayout.IsScratchColumn(column, beatmap.LayoutVariant))
@@ -43,7 +45,7 @@ internal static class BmsExtraChartProcessor
 
         inheritSampleLanesFromPreviousSlot(beatmap, laneBySample, legacyKeyMode);
 
-        var lastPlayableTick = playableNotes.Max(hitObject => hitObject.Tick);
+        var lastPlayableTime = playableNotes.Max(getOccupiedEndTime);
         var densityLevel = resolveDensityLevel(playableNotes.Length, selectedLevel);
         var timingMap = beatmap.TimingMap;
         var initialBpm = timingMap?.BpmEvents
@@ -59,7 +61,7 @@ internal static class BmsExtraChartProcessor
             .ThenBy(bpmEvent => bpmEvent.Sequence)
             .ToArray() ?? [];
         var nextBpmEventIndex = 0;
-        var existingAndAddedNotes = new List<BmsHitObject>(playableNotes);
+        var existingAndAddedNotes = new List<BmsHitObject>(beatmap.HitObjects);
         var promotedEventIndices = new HashSet<int>();
         var flagShuffle = false;
 
@@ -68,7 +70,7 @@ internal static class BmsExtraChartProcessor
                      .OrderBy(entry => entry.sampleEvent.Time)
                      .ThenBy(entry => entry.index))
         {
-            if (sampleEvent.Tick > lastPlayableTick)
+            if (sampleEvent.Time > lastPlayableTime)
                 continue;
 
             while (nextBpmEventIndex < bpmEvents.Length && bpmEvents[nextBpmEventIndex].Time <= sampleEvent.Time)
@@ -104,6 +106,7 @@ internal static class BmsExtraChartProcessor
                 currentMinimumGap,
                 sampleEvent.Time,
                 originalNoteTimesByLane,
+                occupiedIntervalsByLane,
                 latestAddedNoteTimeByLane);
 
             if (lane < 0)
@@ -146,9 +149,10 @@ internal static class BmsExtraChartProcessor
             .ToArray();
     }
 
-    private static double[][] createNoteTimesByLane(IEnumerable<BmsHitObject> notes, BmsLayoutVariant variant)
+    private static (double[][] Starts, (double Start, double End)[][] Occupied) createLaneTiming(IEnumerable<BmsHitObject> notes, BmsLayoutVariant variant)
     {
         var noteTimesByLane = new List<double>[20];
+        var occupiedIntervalsByLane = new List<(double Start, double End)>[20];
 
         foreach (var note in notes)
         {
@@ -156,11 +160,14 @@ internal static class BmsExtraChartProcessor
             if (lane is < 0 or >= 20)
                 continue;
 
-            noteTimesByLane[lane] ??= [];
-            noteTimesByLane[lane].Add(note.StartTime);
+            if (note is not BmsLandmine)
+                (noteTimesByLane[lane] ??= []).Add(note.StartTime);
+
+            if (note is BmsLongNote or BmsLandmine)
+                (occupiedIntervalsByLane[lane] ??= []).Add((note.StartTime, getOccupiedEndTime(note)));
         }
 
-        return noteTimesByLane
+        var starts = noteTimesByLane
             .Select(noteTimes =>
             {
                 if (noteTimes == null)
@@ -170,7 +177,26 @@ internal static class BmsExtraChartProcessor
                 return noteTimes.ToArray();
             })
             .ToArray();
+
+        var occupied = occupiedIntervalsByLane.Select(intervals =>
+        {
+            if (intervals == null)
+                return Array.Empty<(double Start, double End)>();
+
+            intervals.Sort();
+            // An earlier hold can still block the lane after a later object's interval ends.
+            for (var i = 1; i < intervals.Count; i++)
+                intervals[i] = (intervals[i].Start, Math.Max(intervals[i].End, intervals[i - 1].End));
+
+            return intervals.ToArray();
+        }).ToArray();
+
+        return (starts, occupied);
     }
+
+    // Reconstructing the parsed tail as start + duration can round one step below its tick's projected time.
+    private static double getOccupiedEndTime(BmsHitObject note) =>
+        note is BmsLongNote { Duration: > 0 } hold ? Math.BitIncrement(hold.EndTime) : note.GetEndTime();
 
     private static int resolveDensityLevel(int noteCount, BmsExtraModeLevel selectedLevel) => selectedLevel switch
     {
@@ -286,6 +312,7 @@ internal static class BmsExtraChartProcessor
 
     private static int remapInheritedLane(int lane, int legacyKeyMode)
     {
+        // This is a search origin. In 5K the search reaches real lanes starting at key 5.
         if (lane < 1)
             return 7;
 
@@ -329,27 +356,40 @@ internal static class BmsExtraChartProcessor
 
     private static void inheritSampleLanesFromPreviousSlot(BmsBeatmap beatmap, Dictionary<ushort, int> laneBySample, int legacyKeyMode)
     {
-        var resourceBySample = beatmap.SampleDefinitions
-            .ToDictionary(definition => definition.Key, definition => normaliseResourcePath(definition.Value));
+        var resourceBySample = beatmap.SampleDefinitions.ToDictionary(definition => definition.Key,
+            definition => (Path: normaliseResourcePath(definition.Value), Prefix: getLegacySamplePrefix(definition.Value)));
 
-        var resourcesWithLane = laneBySample.Keys
+        var mappedResources = laneBySample.Keys
             .Where(resourceBySample.ContainsKey)
             .Select(sampleKey => resourceBySample[sampleKey])
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .ToArray();
+        var pathsWithLane = mappedResources.Select(resource => resource.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var prefixesWithLane = mappedResources.Select(resource => resource.Prefix).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        var lastDigit = beatmap.UsesBase62 ? 61 : 35;
         foreach (var sampleKey in beatmap.SampleDefinitions.Keys.Order())
         {
             if (laneBySample.ContainsKey(sampleKey)
                 || !resourceBySample.TryGetValue(sampleKey, out var resource)
-                || !resourcesWithLane.Contains(resource)
-                || sampleKey == 0
-                || !laneBySample.TryGetValue((ushort)(sampleKey - 1), out var previousLane))
+                || !(pathsWithLane.Contains(resource.Path) || resource.Prefix is { } prefix && prefixesWithLane.Contains(prefix))
+                || sampleKey == 0)
                 continue;
 
+            var previousKey = BmsChartParser.Lo(sampleKey) == 0
+                ? BmsChartParser.Pack(BmsChartParser.Hi(sampleKey) - 1, lastDigit)
+                : (ushort)(sampleKey - 1);
+            var previousLane = laneBySample.GetValueOrDefault(previousKey, -1);
             var inheritedLane = remapInheritedLane(previousLane, legacyKeyMode);
             if (inheritedLane is >= 0 and < 20)
                 laneBySample[sampleKey] = inheritedLane;
         }
+    }
+
+    private static string? getLegacySamplePrefix(string path)
+    {
+        // The historical and current loaders agree on ASCII prefixes even when their filename encodings differ.
+        var length = Math.Min(2, path.Length);
+        return length > 0 && char.IsAscii(path[0]) && (length == 1 || char.IsAscii(path[1])) ? path[..length] : null;
     }
 
     private static string normaliseResourcePath(string path)
@@ -377,64 +417,51 @@ internal static class BmsExtraChartProcessor
         double spacing,
         double time,
         double[][] originalNoteTimesByLane,
+        (double Start, double End)[][] occupiedIntervalsByLane,
         double?[] latestAddedNoteTimeByLane)
     {
-        var preferredColumn = mapLegacyLaneToColumn(preferredLane, variant);
-        var directLaneAllowed = preferredLane % 10 <= legacyKeyMode % 10;
+        var doublePlay = legacyKeyMode >= 10;
+        var lastLanePosition = doublePlay ? legacyKeyMode / 2 : legacyKeyMode;
+        var firstLanePosition = includeScratch ? 0 : 1;
 
-        if (directLaneAllowed
-            && isAvailable(preferredLane)
-            && candidateColumns.Contains(preferredColumn))
+        if (preferredLane % 10 <= lastLanePosition && isAvailable(preferredLane))
             return preferredLane;
 
         var shift = sampleKey % 2 == 0 ? -1 : 1;
+        var preferredPosition = preferredLane % 10;
+        var sideOffset = preferredLane - preferredPosition;
+        var oppositeLane = 10 - sideOffset + preferredPosition;
 
-        if (legacyKeyMode < 10)
+        for (var distance = 1; distance <= lastLanePosition; distance++)
         {
-            var firstLane = includeScratch ? 0 : 1;
+            var next = preferredPosition + distance * shift;
+            var previous = preferredPosition - distance * shift;
+            var destination = findOnSide(next, previous, sideOffset);
+            if (destination >= 0)
+                return destination;
 
-            for (var distance = 1; distance <= legacyKeyMode; distance++)
-            {
-                var next = preferredLane + distance * shift;
-                var previous = preferredLane - distance * shift;
+            if (!doublePlay)
+                continue;
 
-                if (firstLane <= next && next <= legacyKeyMode && isAvailable(next))
-                    return next;
-
-                if (firstLane <= previous && previous <= legacyKeyMode && isAvailable(previous))
-                    return previous;
-            }
-        }
-        else
-        {
-            var lane = preferredLane;
-            var halfKeyMode = legacyKeyMode / 2;
-
-            for (var distance = 1; distance <= halfKeyMode; distance++)
-            {
-                var next = lane + distance * shift;
-                var previous = lane - distance * shift;
-                var minimumLanePosition = includeScratch ? 0 : 1;
-
-                if (minimumLanePosition <= next % 10 && next % 10 <= halfKeyMode && isAvailable(next))
-                    return next;
-
-                if (minimumLanePosition <= previous % 10 && previous % 10 <= halfKeyMode && isAvailable(previous))
-                    return previous;
-
-                lane = lane <= 10 ? lane + 10 : lane - 10;
-                next = lane + distance * shift;
-                previous = lane - distance * shift;
-
-                if (minimumLanePosition <= next % 10 && next % 10 <= halfKeyMode && isAvailable(next))
-                    return next;
-
-                if (minimumLanePosition <= previous % 10 && previous % 10 <= halfKeyMode && isAvailable(previous))
-                    return previous;
-            }
+            sideOffset = 10 - sideOffset;
+            destination = findOnSide(next, previous, sideOffset);
+            if (destination >= 0)
+                return destination;
         }
 
-        return -1;
+        // This position is outside the distance search. Try it after the existing nearby choices.
+        return doublePlay && preferredPosition <= lastLanePosition && isAvailable(oppositeLane) ? oppositeLane : -1;
+
+        int findOnSide(int next, int previous, int offset)
+        {
+            if (firstLanePosition <= next && next <= lastLanePosition && isAvailable(offset + next))
+                return offset + next;
+
+            if (firstLanePosition <= previous && previous <= lastLanePosition && isAvailable(offset + previous))
+                return offset + previous;
+
+            return -1;
+        }
 
         bool isAvailable(int lane)
         {
@@ -442,8 +469,25 @@ internal static class BmsExtraChartProcessor
 
             return column >= 0
                    && candidateColumns.Contains(column)
-                   && isLaneAvailable(lane, time, spacing, originalNoteTimesByLane, latestAddedNoteTimeByLane);
+                   && isLaneAvailable(lane, time, spacing, originalNoteTimesByLane, latestAddedNoteTimeByLane)
+                   && !isOccupied(occupiedIntervalsByLane[lane], time);
         }
+    }
+
+    private static bool isOccupied((double Start, double End)[] intervals, double time)
+    {
+        var left = 0;
+        var right = intervals.Length;
+        while (left < right)
+        {
+            var middle = (left + right) / 2;
+            if (intervals[middle].Start <= time)
+                left = middle + 1;
+            else
+                right = middle;
+        }
+
+        return left > 0 && time <= intervals[left - 1].End;
     }
 
     private static bool isLaneAvailable(int lane, double time, double spacing, double[][] originalNoteTimesByLane, double?[] latestAddedNoteTimeByLane)
@@ -470,6 +514,6 @@ internal static class BmsExtraChartProcessor
     private static bool isTooClose(double firstTime, double secondTime, double spacing)
     {
         var delta = Math.Abs(firstTime - secondTime);
-        return delta == 0 || spacing > 0 && delta < spacing;
+        return delta == 0 || Precision.DefinitelyBigger(spacing, delta);
     }
 }

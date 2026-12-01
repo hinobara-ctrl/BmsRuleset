@@ -1,13 +1,13 @@
-using System.Linq;
+using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Graphics;
-using osu.Framework.Graphics.Containers;
 using osu.Framework.Localisation;
 using osu.Game.Configuration;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Rulesets.BmsRuleset.Localisation;
-using osu.Game.Skinning;
+using osu.Game.Rulesets.BmsRuleset.UI.Gameplay;
+using osu.Game.Rulesets.UI;
 using osuTK.Graphics;
 
 namespace osu.Game.Rulesets.BmsRuleset.UI.HudComponents;
@@ -23,6 +23,9 @@ public abstract partial class BmsScoreGraphDifferenceCounter : BmsHudComponent
     private Bindable<int>? difference;
     private readonly OsuSpriteText text;
 
+    [Resolved(CanBeNull = true)]
+    private DrawableRuleset? drawableRuleset { get; set; }
+
     protected BmsScoreGraphDifferenceCounter()
     {
         AutoSizeAxes = Axes.Both;
@@ -33,7 +36,7 @@ public abstract partial class BmsScoreGraphDifferenceCounter : BmsHudComponent
         };
     }
 
-    protected abstract Bindable<int> GetDifference(BmsScoreGraph scoreGraph);
+    internal abstract Bindable<int> GetDifference(BmsScoreGraphDifferenceProvider provider);
 
     protected abstract LocalisableString FormatDifference(int value);
 
@@ -44,34 +47,19 @@ public abstract partial class BmsScoreGraphDifferenceCounter : BmsHudComponent
         base.LoadComplete();
         PositiveDifferenceColour.BindValueChanged(_ => updateColour());
         NegativeDifferenceColour.BindValueChanged(_ => updateColour());
-        Scheduler.AddOnce(bindToScoreGraph);
+        Scheduler.AddOnce(bindToDifferenceProvider);
     }
 
-    private void bindToScoreGraph()
+    private void bindToDifferenceProvider()
     {
-        var graph = findScoreGraph();
+        var provider = (drawableRuleset as BmsDrawableRuleset)?.ScoreGraphDifferenceProvider;
 
-        if (graph == null)
+        if (provider == null)
             return;
 
-        difference = GetDifference(graph);
+        difference = GetDifference(provider);
         difference.BindValueChanged(updateText, true);
         updateColour();
-    }
-
-    private BmsScoreGraph? findScoreGraph()
-    {
-        for (var ancestor = Parent; ancestor != null; ancestor = ancestor.Parent)
-        {
-            if (ancestor is Container container && container.OfType<BmsScoreGraph>().FirstOrDefault() is { } graph)
-                return graph;
-
-            if (ancestor is ISerialisableDrawableContainer serialisableContainer
-                && serialisableContainer.Components.OfType<BmsScoreGraph>().FirstOrDefault() is { } serialisableGraph)
-                return serialisableGraph;
-        }
-
-        return null;
     }
 
     protected override void Dispose(bool isDisposing)
@@ -104,7 +92,7 @@ public sealed partial class BmsPersonalBestDifferenceCounter : BmsScoreGraphDiff
         SetDisplayedDifference(0);
     }
 
-    protected override Bindable<int> GetDifference(BmsScoreGraph scoreGraph) => scoreGraph.PersonalBestDifference;
+    internal override Bindable<int> GetDifference(BmsScoreGraphDifferenceProvider provider) => provider.PersonalBestDifference;
 
     protected override LocalisableString FormatDifference(int value) => BmsStrings.ScoreGraphPersonalBestDifferenceCounter(value);
 }
@@ -116,7 +104,7 @@ public sealed partial class BmsTargetDifferenceCounter : BmsScoreGraphDifference
         SetDisplayedDifference(0);
     }
 
-    protected override Bindable<int> GetDifference(BmsScoreGraph scoreGraph) => scoreGraph.TargetDifference;
+    internal override Bindable<int> GetDifference(BmsScoreGraphDifferenceProvider provider) => provider.TargetDifference;
 
     protected override LocalisableString FormatDifference(int value) => BmsStrings.ScoreGraphTargetDifferenceCounter(value);
 }
