@@ -187,6 +187,18 @@ public partial class TestSceneBmsControllerDispatchTiming : BmsPlayerTestScene
             using var settings = virtualProfiles(virtualWindow, id, BmsLayoutVariant.Bme7K,
                 [new(0, 0, BmsAction.Key1), new(0, 1, BmsAction.Key1), new(0, 2, BmsAction.IncreaseScrollSpeed)],
                 [new(0, 0, BmsAction.Scratch)]);
+            void calibrate(int? period, int? units)
+            {
+                Assert.That(settings.TryUpdateControllerProfiles(profiles =>
+                {
+                    var slot = profiles.Setups.Single().Devices.Single();
+                    var controller = profiles.Controllers[slot.ControllerId];
+                    var firmware = controller.Firmware[slot.FirmwareId];
+                    controller.Firmware[slot.FirmwareId] = firmware with { Disks = [firmware.Disks.Single() with { Period = period, UnitsPerTurn = units }] };
+                    return profiles;
+                }), Is.True);
+            }
+            calibrate(null, null);
             input.MaintainControllers(virtualWindow.Window, settings, true);
             try
             {
@@ -202,10 +214,25 @@ public partial class TestSceneBmsControllerDispatchTiming : BmsPlayerTestScene
                 update();
                 virtualWindow.SetAxis(id, 0, 400);
                 update();
-                Assert.That(held(BmsAction.Scratch), Is.False, "Initial displacement predates the baseline marker");
-                virtualWindow.SetAxis(id, 0, 415);
+                virtualWindow.SetAxis(id, 0, 600);
+                update();
+                Assert.That(held(BmsAction.Scratch), Is.False, "The saved axis is inactive until calibrated");
+                Assert.That(held(BmsAction.ScratchReverse), Is.False);
+                calibrate(65536, 720);
+                Assert.That(settings.GetControllerProfiles()!.Setups.Single().Scratch,
+                    Is.EqualTo(new[] { new BmsControllerScratchBinding(0, 0, BmsAction.Scratch) }));
+                input.MaintainControllers(virtualWindow.Window, settings, true);
+                update();
+                virtualWindow.Poll();
+                update();
+                Assert.That(held(BmsAction.Scratch), Is.False, "Calibration does not turn the current position into a scratch");
+                virtualWindow.SetAxis(id, 0, 620);
                 update();
                 Assert.That(held(BmsAction.Scratch), Is.True);
+                virtualWindow.SetAxis(id, 0, 600);
+                update();
+                Assert.That(held(BmsAction.Scratch), Is.False);
+                Assert.That(held(BmsAction.ScratchReverse), Is.True);
 
                 key(Key.Z, true);
                 Assert.That(held(BmsAction.Key1), Is.True);
@@ -237,6 +264,7 @@ public partial class TestSceneBmsControllerDispatchTiming : BmsPlayerTestScene
                 update();
                 Assert.That(held(BmsAction.Key1), Is.False);
                 Assert.That(held(BmsAction.Scratch), Is.False);
+                Assert.That(held(BmsAction.ScratchReverse), Is.False);
                 var replacement = virtualWindow.AttachJoystick(false);
                 Assert.That(replacement, Is.Not.EqualTo(id));
                 virtualWindow.SetButton(replacement, 1, true);

@@ -2,9 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using osu.Framework.Bindables;
+using osu.Framework.Graphics;
+using osu.Framework.Graphics.Containers;
 using osu.Framework.Localisation;
 using osu.Game.Graphics.UserInterfaceV2;
-using osu.Game.Localisation;
 using osu.Game.Overlays;
 using osu.Game.Overlays.Settings;
 using osu.Game.Rulesets.BmsRuleset.BmsParser;
@@ -14,9 +15,10 @@ using osu.Game.Rulesets.BmsRuleset.Localisation;
 
 namespace osu.Game.Rulesets.BmsRuleset.UI.Settings;
 
-internal sealed partial class BmsControllerDeviceSettings : BmsControllerSettingsSection
+internal sealed partial class BmsControllerDeviceSettings(BindableBool enabled) : BmsControllerSettingsSection
 {
-    protected override LocalisableString Header => InputSettingsStrings.Device(BmsStrings.ControllerDevice);
+    protected override LocalisableString Header => default;
+    protected override Drawable CreateHeader() => new Container();
 
     private BmsControllerSlot selected;
     private uint? device;
@@ -25,6 +27,29 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
     private List<short>? calibration;
     private (byte Channel, short Position)? previousAxis;
     private BmsControllerDisk[] monitoredDisks = [];
+
+    protected override void LoadComplete()
+    {
+        base.LoadComplete();
+        // The enclosing native subsection already provides the gap below the header.
+        FlowContent.Parent!.Margin = default;
+        if (Config == null)
+            return;
+
+        Config.BindWith(BmsRulesetSetting.ControllerSupportEnabled, enabled);
+        enabled.ValueChanged += change =>
+        {
+            if (!change.NewValue)
+                Stop();
+        };
+    }
+
+    protected override void Dispose(bool isDisposing)
+    {
+        if (isDisposing)
+            enabled.UnbindAll();
+        base.Dispose(isDisposing);
+    }
 
     protected override void Render()
     {
@@ -43,16 +68,7 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
             return;
         }
 
-        var enabled = Config.GetBindable<bool>(BmsRulesetSetting.ControllerSupportEnabled);
-        var toggle = new SettingsCheckbox { LabelText = BmsStrings.ControllerEnabled, Current = enabled };
-        toggle.Current.ValueChanged += _ => Scheduler.AddOnce(() =>
-        {
-            if (!enabled.Value)
-                Stop();
-            Render();
-        });
-        Add(toggle);
-        if (!enabled.Value || Config.GetControllerProfiles() is not { } profiles)
+        if (Config.GetControllerProfiles() is not { } profiles)
             return;
 
         var slots = profiles.GetSlots();
@@ -74,6 +90,8 @@ internal sealed partial class BmsControllerDeviceSettings : BmsControllerSetting
 
         AddButton(Capture == null ? BmsStrings.ControllerMonitor : BmsStrings.ControllerStopMonitor, () =>
         {
+            if (!enabled.Value)
+                return;
             if (Capture == null)
                 Start(monitor);
             else

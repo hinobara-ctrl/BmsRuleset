@@ -459,6 +459,57 @@ public partial class BmsControllerBindingsTest
     }
 
     [Test]
+    public void ReopensAPendingScratchAssignmentAndCalibratesWithoutRebinding()
+    {
+        using var host = new TestRunHeadlessGameHost($"{nameof(BmsControllerBindingsTest)}-{Guid.NewGuid()}");
+        var game = new ConfigTestGame(() =>
+        {
+            using var storage = new TemporaryNativeStorage($"{nameof(BmsControllerBindingsTest)}-{Guid.NewGuid()}", host);
+            var ruleset = new BmsRuleset().RulesetInfo;
+            var slot = new BmsControllerSlot(Guid.NewGuid(), Guid.NewGuid());
+            var disk = new BmsControllerDisk(BmsControllerScratchKind.Analog, 0);
+            var setup = new BmsControllerSetup(Guid.NewGuid(), BmsLayoutVariant.Bme7K, [slot], [], [new(0, 0, BmsAction.Scratch)]);
+            using (var realm = new RealmAccess(storage, "scratch.realm"))
+            using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
+            {
+                Assert.That(config.TryUpdateControllerProfiles(_ => new(new()
+                {
+                    [slot.ControllerId] = new("controller", new() { [slot.FirmwareId] = new(new("model"), [disk]) }),
+                }, [setup], new() { [setup.Variant] = setup.Id })), Is.True);
+                Assert.That(config.Save(), Is.True);
+            }
+
+            using (var realm = new RealmAccess(storage, "scratch.realm"))
+            using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
+            {
+                Assert.That(config.GetControllerProfiles()!.Setups.Single().Scratch, Is.EqualTo(setup.Scratch));
+                Assert.That(config.GetControllerProfiles()!.GetFirmware(slot).Disks.Single(), Is.EqualTo(disk));
+                Assert.That(config.TryUpdateControllerProfiles(profiles =>
+                {
+                    var controller = profiles.Controllers[slot.ControllerId];
+                    controller.Firmware[slot.FirmwareId] = profiles.GetFirmware(slot) with
+                    {
+                        Disks = [disk with { Period = 65536, UnitsPerTurn = 720 }],
+                    };
+                    return profiles;
+                }), Is.True);
+                Assert.That(config.Save(), Is.True);
+            }
+
+            using (var realm = new RealmAccess(storage, "scratch.realm"))
+            using (var config = new BmsRulesetConfigManager(new SettingsStore(realm), ruleset))
+            {
+                var profiles = config.GetControllerProfiles()!;
+                Assert.That(profiles.Setups.Single().Scratch, Is.EqualTo(setup.Scratch));
+                Assert.That(profiles.GetFirmware(slot).Disks.Single(), Is.EqualTo(new BmsControllerDisk(BmsControllerScratchKind.Analog, 0, 65536, 720)));
+            }
+        });
+        host.Run(game);
+        if (game.Error != null)
+            throw game.Error;
+    }
+
+    [Test]
     public void ReopensExplicitUnassignedForAllEightVariantsAndKeepsOneSidedSetups()
     {
         using var host = new TestRunHeadlessGameHost($"{nameof(BmsControllerBindingsTest)}-{Guid.NewGuid()}");

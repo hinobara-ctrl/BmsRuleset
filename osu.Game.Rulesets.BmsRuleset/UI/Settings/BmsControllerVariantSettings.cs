@@ -70,17 +70,17 @@ internal sealed partial class BmsControllerVariantSettings(
             var actions = BmsKeyBindingConfiguration.GetDefaultKeyBindings((int)variant).Select(binding => (BmsAction)binding.Action).Distinct();
             foreach (var action in actions.Where(chosen.AllowsAction))
             {
-                var disk = scratchFor(profiles, chosen, action);
+                var disk = scratchFor(profiles, chosen, action)?.Disk;
                 var buttons = chosen.Buttons.Where(binding => binding.Action == action).Select(binding => BmsStrings.ControllerButton(binding.Button + 1)).ToArray();
-                var mappedAxis = disk is { } calibrated && chosen.Scratch.Any(binding => binding.Action == forward(action))
-                    ? calibrated.Axis : (byte?)null;
+                var mappedAxis = disk is { Kind: BmsControllerScratchKind.Analog } && chosen.Scratch.Any(binding => binding.Action == forward(action))
+                    ? disk.Axis : null;
                 var label = mappedAxis is { } axis ? BmsStrings.ControllerAxis(axis + 1)
                     : buttons.Length > 0 ? buttons.Aggregate(BmsStrings.ControllerButtonJoin) : BmsStrings.ControllerUnassigned;
                 var assigned = buttons.Length > 0 || mappedAxis.HasValue;
                 var bind = new SettingsButtonV2
                 {
                     Text = BmsStrings.ControllerActionBinding(ActionName(action), label),
-                    TooltipText = disk.HasValue ? BmsStrings.ControllerAnalogSharedBinding : default,
+                    TooltipText = disk is { Kind: BmsControllerScratchKind.Analog, Axis: not null } ? BmsStrings.ControllerAnalogSharedBinding : default,
                     Action = () => assign(profiles, chosen, action),
                     Width = assigned ? 0.78f : 1,
                     Height = 34,
@@ -193,7 +193,7 @@ internal sealed partial class BmsControllerVariantSettings(
         _ => action,
     };
 
-    private (int Index, byte Axis)? scratchFor(BmsControllerProfiles profiles, BmsControllerSetup setup, BmsAction action)
+    private (int Index, BmsControllerDisk? Disk)? scratchFor(BmsControllerProfiles profiles, BmsControllerSetup setup, BmsAction action)
     {
         if (BmsKeyBindingConfiguration.ReverseScratchAction(forward(action)) == null)
             return null;
@@ -202,7 +202,7 @@ internal sealed partial class BmsControllerVariantSettings(
         var index = existing >= 0 ? setup.Scratch[existing].Disk
             : setup.Devices.Length == 1 && forward(action) == BmsAction.P2Scratch
                 && (setup.Player == null || (disks.Length > 1 && disks[1].Kind != BmsControllerScratchKind.None)) ? 1 : 0;
-        return index < disks.Length && disks[index] is { IsCalibrated: true, Axis: { } axis } ? (index, axis) : null;
+        return (index, disks.ElementAtOrDefault(index));
     }
 
     private void assign(BmsControllerProfiles profiles, BmsControllerSetup setup, BmsAction action)
@@ -215,19 +215,31 @@ internal sealed partial class BmsControllerVariantSettings(
         }
 
         var slot = slotFor(setup, action);
-        if (scratchFor(profiles, setup, action) is { } disk)
+        if (scratchFor(profiles, setup, action) is { } scratch && scratch.Disk?.Kind != BmsControllerScratchKind.Digital)
         {
+            if (scratch.Disk is not { Kind: BmsControllerScratchKind.Analog } disk)
+            {
+                Status.Text = BmsStrings.ControllerChooseScratchType;
+                return;
+            }
+            if (disk.Axis is not { } axis)
+            {
+                Status.Text = BmsStrings.ControllerChooseScratchAxis;
+                return;
+            }
+
             var conflict = false;
-            if (Start(static _ => { }))
+            if (disk.IsCalibrated && Start(static _ => { }))
             {
                 if (Connected(profiles, setup.Devices[slot]) is { } device)
-                    conflict = hasConventionalConflict(Capture!.InspectAxisKeys(device, disk.Axis));
+                    conflict = hasConventionalConflict(Capture!.InspectAxisKeys(device, axis));
                 Stop();
             }
 
             if (update(setup.Id, current => current with { Scratch = [.. current.Scratch.Where(binding => binding.Action != forward(action)
-                 && (binding.DeviceSlot != slot || binding.Disk != disk.Index)), new(slot, disk.Index, forward(action))] }))
-                Status.Text = conflict ? BmsStrings.ControllerConventionalConflict : BmsStrings.ControllerAssigned;
+                 && (binding.DeviceSlot != slot || binding.Disk != scratch.Index)), new(slot, scratch.Index, forward(action))] }))
+                Status.Text = !disk.IsCalibrated ? BmsStrings.ControllerScratchNeedsCalibration
+                    : conflict ? BmsStrings.ControllerConventionalConflict : BmsStrings.ControllerAssigned;
             return;
         }
 

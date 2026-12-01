@@ -3,6 +3,7 @@ using System.Linq;
 using HarmonyLib;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
+using osu.Framework.Input.Handlers;
 using osu.Framework.Localisation;
 using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.Settings.Sections;
@@ -49,7 +50,7 @@ internal static partial class BmsControllerSettingsIntegration
             return;
         try
         {
-            var device = new BmsControllerDeviceSettings();
+            var device = new DeviceSubsection(new SettingsToggle());
             var flow = (FillFlowContainer)AccessTools.Field(typeof(SettingsSection), "FlowContent").GetValue(__instance)!;
             var siblings = flow.Children.OrderBy(flow.GetLayoutPosition).ToArray();
             var joystick = Array.FindIndex(siblings, child => child is JoystickSettings);
@@ -101,6 +102,24 @@ internal static partial class BmsControllerSettingsIntegration
     {
         Available = false;
         BmsLogger.Error(exception, "Native BMS/PMS controller settings are unavailable.");
+    }
+
+    private sealed partial class DeviceSubsection : InputSubsection
+    {
+        protected override LocalisableString Header => BmsStrings.ControllerDevice;
+
+        internal DeviceSubsection(SettingsToggle toggle)
+            : base(toggle)
+        {
+            Add(new BmsControllerDeviceSettings(toggle.Enabled));
+        }
+    }
+
+    // InputSubsection binds its header to a handler. This adapter is only used by the settings panel.
+    private sealed class SettingsToggle : InputHandler
+    {
+        internal SettingsToggle() => Enabled.Value = false;
+        public override bool IsActive => false;
     }
 
     internal sealed partial class BindingGroup : FillFlowContainer, IFilterable

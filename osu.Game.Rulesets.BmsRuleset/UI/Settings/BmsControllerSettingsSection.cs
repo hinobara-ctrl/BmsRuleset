@@ -27,7 +27,7 @@ internal abstract partial class BmsControllerSettingsSection : SettingsSubsectio
     protected BmsRulesetConfigManager Config { get; private set; } = null!;
     protected bool IgnoreProfileUpdates { get; set; }
     protected BmsControllerCapture? Capture { get; private set; }
-    protected readonly OsuSpriteText Status = new() { Margin = SettingsPanel.CONTENT_PADDING };
+    protected readonly OsuSpriteText Status = new() { Padding = SettingsPanel.CONTENT_PADDING, RelativeSizeAxes = Axes.X, AllowMultiline = true };
     private static BmsControllerSettingsSection? captureOwner;
     private Bindable<string>? profilesChanged;
     private VisibilityContainer? panel;

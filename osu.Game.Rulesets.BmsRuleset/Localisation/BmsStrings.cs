@@ -887,7 +887,6 @@ public static class BmsStrings
     public static LocalisableString ControllerKeyboard => get("controller_keyboard");
     public static LocalisableString ControllerGroup => get("controller_group");
     public static LocalisableString ControllerDevice => get("controller_device");
-    public static LocalisableString ControllerEnabled => get("controller_enabled");
     public static LocalisableString ControllerUnavailable => get("controller_unavailable");
     public static LocalisableString ControllerUnnamed => get("controller_unnamed");
     public static LocalisableString ControllerUnassigned => get("controller_unassigned");
@@ -927,6 +926,9 @@ public static class BmsStrings
     public static LocalisableString ControllerIdentify => get("controller_identify");
     public static LocalisableString ControllerDisk => get("controller_disk");
     public static LocalisableString ControllerScratchType => get("controller_scratch_type");
+    public static LocalisableString ControllerChooseScratchType => get("controller_choose_scratch_type");
+    public static LocalisableString ControllerChooseScratchAxis => get("controller_choose_scratch_axis");
+    public static LocalisableString ControllerScratchNeedsCalibration => get("controller_scratch_needs_calibration");
     public static LocalisableString ControllerAnalog => get("controller_analog");
     public static LocalisableString ControllerDigital => get("controller_digital");
     public static LocalisableString ControllerNoScratch => get("controller_no_scratch");

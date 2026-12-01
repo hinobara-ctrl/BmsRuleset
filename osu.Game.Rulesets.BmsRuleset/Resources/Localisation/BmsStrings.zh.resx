@@ -472,7 +472,6 @@
   <data name="controller_keyboard" xml:space="preserve"><value>键盘</value></data>
   <data name="controller_group" xml:space="preserve"><value>控制器</value></data>
   <data name="controller_device" xml:space="preserve"><value>BMS / PMS 控制器</value></data>
-  <data name="controller_enabled" xml:space="preserve"><value>启用 BMS / PMS 控制器支持</value></data>
   <data name="controller_unavailable" xml:space="preserve"><value>控制器无法执行此操作。</value></data>
   <data name="controller_unnamed" xml:space="preserve"><value>控制器配置</value></data>
   <data name="controller_unassigned" xml:space="preserve"><value>未分配</value></data>
@@ -512,6 +511,9 @@
   <data name="controller_identify" xml:space="preserve"><value>按键识别控制器</value></data>
   <data name="controller_disk" xml:space="preserve"><value>搓盘</value></data>
   <data name="controller_scratch_type" xml:space="preserve"><value>搓盘类型</value></data>
+  <data name="controller_choose_scratch_type" xml:space="preserve"><value>在设置 → 输入 → 设备：BMS / PMS 控制器中，选择对应的 BMS 配置，并将搓盘类型设为模拟或数字。</value></data>
+  <data name="controller_choose_scratch_axis" xml:space="preserve"><value>在设置 → 输入 → 设备：BMS / PMS 控制器中打开“监视输入”，选择搓盘轴，然后选择“校准搓盘”。</value></data>
+  <data name="controller_scratch_needs_calibration" xml:space="preserve"><value>已保存轴绑定。游玩前，请打开设置 → 输入 → 设备：BMS / PMS 控制器，打开“监视输入”并校准此搓盘。</value></data>
   <data name="controller_analog" xml:space="preserve"><value>模拟</value></data>
   <data name="controller_digital" xml:space="preserve"><value>数字</value></data>
   <data name="controller_no_scratch" xml:space="preserve"><value>无搓盘</value></data>

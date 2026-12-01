@@ -475,7 +475,6 @@
   <data name="controller_keyboard" xml:space="preserve"><value>Keyboard</value></data>
   <data name="controller_group" xml:space="preserve"><value>Controller</value></data>
   <data name="controller_device" xml:space="preserve"><value>BMS / PMS Controller</value></data>
-  <data name="controller_enabled" xml:space="preserve"><value>Enable BMS / PMS controller support</value></data>
   <data name="controller_unavailable" xml:space="preserve"><value>The controller is unavailable for this operation.</value></data>
   <data name="controller_unnamed" xml:space="preserve"><value>Controller profile</value></data>
   <data name="controller_unassigned" xml:space="preserve"><value>Unassigned</value></data>
@@ -515,6 +514,9 @@
   <data name="controller_identify" xml:space="preserve"><value>Identify by pressing a button</value></data>
   <data name="controller_disk" xml:space="preserve"><value>Scratch disk</value></data>
   <data name="controller_scratch_type" xml:space="preserve"><value>Scratch type</value></data>
+  <data name="controller_choose_scratch_type" xml:space="preserve"><value>In Settings → Input → Device: BMS / PMS Controller, select your BMS profile and set Scratch type to Analog or Digital.</value></data>
+  <data name="controller_choose_scratch_axis" xml:space="preserve"><value>In Settings → Input → Device: BMS / PMS Controller, open Monitor inputs, select the disk’s axis, and choose Calibrate scratch.</value></data>
+  <data name="controller_scratch_needs_calibration" xml:space="preserve"><value>Axis saved. Before playing, go to Settings → Input → Device: BMS / PMS Controller, open Monitor inputs, and choose Calibrate scratch for this disk.</value></data>
   <data name="controller_analog" xml:space="preserve"><value>Analog</value></data>
   <data name="controller_digital" xml:space="preserve"><value>Digital</value></data>
   <data name="controller_no_scratch" xml:space="preserve"><value>No scratch</value></data>
