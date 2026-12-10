@@ -24,6 +24,7 @@ public class BmsRulesetConfigManager(SettingsStore? settings, RulesetInfo rulese
 
     private readonly Lock controllerProfileGate = new();
     internal Dictionary<BmsControllerSlot, uint> IdentifiedControllers { get; } = [];
+    internal BmsControllerTrace? ControllerTrace { get; set; }
 
     internal BmsControllerProfiles? GetControllerProfiles()
     {

@@ -975,6 +975,41 @@ public unsafe class BmsControllerSdlCaptureTest
         Assert.That(SDL_GetJoystickAxis(SDL_GetJoystickFromID(other), 0), Is.EqualTo(anotherDeviceStillHolds ? 25000 : 0));
     }
 
+    [Test]
+    public void DiagnosticTraceLabelsNativeRoutesAndDoesNotChangeTheBmsQueue()
+    {
+        using var window = new FrameworkWindow();
+        var pad = window.AttachJoystick(hats: 1);
+        using var capture = startCapture(window, capacity: 4);
+        Assert.That(capture.Trace, Is.Null);
+        capture.Trace = new BmsControllerTrace();
+        _ = capture.SnapshotDevices();
+
+        Assert.That((bool)SDL_SetJoystickVirtualHat(SDL_GetJoystickFromID(pad), 0, 1), Is.True, SDL_GetError());
+        SDL_UpdateJoysticks();
+        window.Poll();
+        window.SetButton(pad, 0, true);
+        for (var i = 1; i <= 12; i++)
+            window.SetAxis(pad, 0, (short)(i * 100));
+
+        var actual = read(capture);
+        Assert.That(actual.Any(input => input.Kind == BmsControllerEventKind.Hat), Is.False);
+        Assert.That(actual.Count(input => input.Kind == BmsControllerEventKind.Button && input.Value == 1), Is.EqualTo(1));
+        var trace = capture.Trace.Export();
+        Assert.That(trace, Does.Contain("vid=ABCD pid=CAFE handle=open axes=2 buttons=24 hats=1"));
+        Assert.That(trace, Does.Contain($"Joystick Hat id={(uint)pad} control=0 value=1 hat-unsupported"));
+        Assert.That(trace, Does.Contain($"Joystick Button id={(uint)pad} control=0 value=1 queued"));
+        Assert.That(trace, Does.Contain($"Gamepad Button id={(uint)pad} control=0 value=1 gamepad-mirror"));
+        Assert.That(trace, Does.Contain("queue-full"));
+
+        for (var i = 1; i <= 300; i++)
+            window.SetAxis(pad, 0, (short)(-i * 10));
+        capture.Trace.Record("assignment outcome");
+        Assert.That(capture.Trace.Export().Split('\n'), Has.Length.LessThanOrEqualTo(258));
+        Assert.That(capture.Trace.Export(), Does.Contain("assignment outcome"));
+        Assert.That(capture.Trace.Export(), Does.Not.Contain("omitted=0"));
+    }
+
     [TestCase((short)16001)]
     [TestCase((short)-16001)]
     [TestCase((short)32765)]
@@ -1108,6 +1143,7 @@ public unsafe class BmsControllerSdlCaptureTest
         }
 
         public IWindow Window => window;
+        public JoystickHandler StandardHandler => standardHandler;
 
         public int UpdateSubscriptions => (update.GetValue(window) as Action)?.GetInvocationList().Length ?? 0;
 
@@ -1139,7 +1175,7 @@ public unsafe class BmsControllerSdlCaptureTest
 
         public void RaiseUpdate() => (update.GetValue(window) as Action)?.Invoke();
 
-        public SDL_JoystickID AttachJoystick(bool gamepad = true, int buttons = 24)
+        public SDL_JoystickID AttachJoystick(bool gamepad = true, int buttons = 24, int hats = 0)
         {
             var description = new SDL_VirtualJoystickDesc
             {
@@ -1149,6 +1185,7 @@ public unsafe class BmsControllerSdlCaptureTest
                 product_id = 0xcafe,
                 naxes = 2,
                 nbuttons = (ushort)buttons,
+                nhats = (ushort)hats,
                 axis_mask = gamepad ? 3u : 0,
                 button_mask = gamepad ? 1u : 0,
             };

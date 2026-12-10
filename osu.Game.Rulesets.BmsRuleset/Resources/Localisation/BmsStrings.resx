@@ -488,6 +488,8 @@
   <data name="controller_connection_name" xml:space="preserve"><value>{0} · Connection {1}</value></data>
   <data name="controller_axis" xml:space="preserve"><value>Axis {0}</value></data>
   <data name="controller_axis_label" xml:space="preserve"><value>Scratch axis</value></data>
+  <data name="controller_nominal_period" xml:space="preserve"><value>Assume a full-range circular SDL axis</value></data>
+  <data name="controller_normalized_sensitivity" xml:space="preserve"><value>Normalized sensitivity uses a fraction of the axis cycle. Physical calibration enables sensitivity in degrees.</value></data>
   <data name="controller_axis_reading" xml:space="preserve"><value>Axis {0} · value {1} · direction {2:+0;-0;0}</value></data>
   <data name="controller_axis_raw_reading" xml:space="preserve"><value>Axis {0} · raw value {1}</value></data>
   <data name="controller_units_per_turn" xml:space="preserve"><value>SDL units per physical turn</value></data>
@@ -509,15 +511,20 @@
   <data name="controller_disconnected" xml:space="preserve"><value>Controller disconnected</value></data>
   <data name="controller_monitor" xml:space="preserve"><value>Monitor inputs</value></data>
   <data name="controller_stop_monitor" xml:space="preserve"><value>Stop monitoring</value></data>
-  <data name="controller_create_bms" xml:space="preserve"><value>Create BMS controller profile</value></data>
-  <data name="controller_create_pms" xml:space="preserve"><value>Create PMS controller profile</value></data>
+  <data name="controller_choose_in_bindings" xml:space="preserve"><value>To set up a new controller, select it in the Controller group of the BMS key bindings.</value></data>
+  <data name="controller_forget" xml:space="preserve"><value>Forget controller</value></data>
+  <data name="controller_forget_prompt" xml:space="preserve"><value>Forget this controller and remove its saved calibrations, bindings and setups?</value></data>
+  <data name="controller_needs_identification" xml:space="preserve"><value>Identify this controller in Device: BMS / PMS Controller before assigning it.</value></data>
+  <data name="controller_start_trace" xml:space="preserve"><value>Start controller trace</value></data>
+  <data name="controller_copy_trace" xml:space="preserve"><value>Copy controller trace and stop recording</value></data>
+  <data name="controller_trace_copied" xml:space="preserve"><value>Controller trace copied.</value></data>
   <data name="controller_add_firmware" xml:space="preserve"><value>Save as another firmware mode</value></data>
   <data name="controller_identify" xml:space="preserve"><value>Identify by pressing a button</value></data>
   <data name="controller_disk" xml:space="preserve"><value>Scratch disk</value></data>
   <data name="controller_scratch_type" xml:space="preserve"><value>Scratch type</value></data>
   <data name="controller_choose_scratch_type" xml:space="preserve"><value>In Settings → Input → Device: BMS / PMS Controller, select your BMS profile and set Scratch type to Analog or Digital.</value></data>
   <data name="controller_choose_scratch_axis" xml:space="preserve"><value>In Settings → Input → Device: BMS / PMS Controller, open Monitor inputs, select the disk’s axis, and choose Calibrate scratch.</value></data>
-  <data name="controller_scratch_needs_calibration" xml:space="preserve"><value>Axis saved. Before playing, go to Settings → Input → Device: BMS / PMS Controller, open Monitor inputs, and choose Calibrate scratch for this disk.</value></data>
+  <data name="controller_scratch_needs_calibration" xml:space="preserve"><value>Axis saved. In Device: BMS / PMS Controller, confirm a full-range circular SDL axis or set its known period.</value></data>
   <data name="controller_analog" xml:space="preserve"><value>Analog</value></data>
   <data name="controller_digital" xml:space="preserve"><value>Digital</value></data>
   <data name="controller_no_scratch" xml:space="preserve"><value>No scratch</value></data>
@@ -528,6 +535,9 @@
   <data name="controller_finish_calibration" xml:space="preserve"><value>Finish calibration</value></data>
   <data name="controller_calibration" xml:space="preserve"><value>Calibration · {0} units per turn · period {1}</value></data>
   <data name="controller_calibration_unavailable" xml:space="preserve"><value>Calibration could not establish a reliable range. Check the selected axis and firmware mode.</value></data>
+  <data name="controller_advanced" xml:space="preserve"><value>Advanced controller settings</value></data>
+  <data name="controller_calibration_needs_isolation" xml:space="preserve"><value>To calibrate from this position, temporarily disable Device: Joystick / Gamepad and try again.</value></data>
+  <data name="controller_calibration_needs_period" xml:space="preserve"><value>A reliable period could not be measured. Enter the known firmware period or repeat with a complete turn.</value></data>
   <data name="controller_rotate_once" xml:space="preserve"><value>Turn the disk slowly once in the same direction, then finish calibration.</value></data>
   <data name="controller_conventional_conflict" xml:space="preserve"><value>Saved. This control also matches a conventional binding.</value></data>
   <data name="controller_period" xml:space="preserve"><value>Known firmware period (optional)</value></data>

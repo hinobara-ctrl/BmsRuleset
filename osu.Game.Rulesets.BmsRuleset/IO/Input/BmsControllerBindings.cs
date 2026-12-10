@@ -9,6 +9,8 @@ namespace osu.Game.Rulesets.BmsRuleset.IO.Input;
 internal readonly record struct BmsControllerDeviceIdentity(string Model, string? Serial = null, string? Path = null,
                                                             int? Axes = null, int? Buttons = null)
 {
+    internal bool CanIdentify(BmsControllerDevice device) => (this with { Path = null }).MatchPriority(device) >= 0;
+
     internal int MatchPriority(BmsControllerDevice device)
     {
         if (Model != device.Model || (Axes.HasValue && Axes != device.Axes) || (Buttons.HasValue && Buttons != device.Buttons))

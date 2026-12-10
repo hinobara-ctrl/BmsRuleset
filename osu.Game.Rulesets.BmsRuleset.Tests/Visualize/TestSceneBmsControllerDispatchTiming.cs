@@ -473,16 +473,23 @@ public partial class TestSceneBmsControllerDispatchTiming : BmsPlayerTestScene
         });
     }
 
-    [TestCase(BmsLayoutVariant.Bms5KDouble)]
-    [TestCase(BmsLayoutVariant.Bme7KDouble)]
-    public void SingleCalibratedDiskOnP2ArmsAndOnlyProducesRightScratch(BmsLayoutVariant variant)
+    [TestCase(BmsLayoutVariant.Bms5KDouble, 65536, 720, 50, 15)]
+    [TestCase(BmsLayoutVariant.Bme7KDouble, 256, 768, 0, 1)]
+    [TestCase(BmsLayoutVariant.Bme7KDouble, 256, 768, 50, 16)]
+    [TestCase(BmsLayoutVariant.Bme7KDouble, 256, 768, 100, 32)]
+    [TestCase(BmsLayoutVariant.Bme7KDouble, 256, null, 0, 1)]
+    [TestCase(BmsLayoutVariant.Bme7KDouble, 256, null, 50, 6)]
+    [TestCase(BmsLayoutVariant.Bme7KDouble, 256, null, 100, 11)]
+    [TestCase(BmsLayoutVariant.Bme7KDouble, null, null, 50, 1366)]
+    public void SingleCircularDiskOnP2ArmsAndOnlyProducesRightScratch(BmsLayoutVariant variant, int? period, int? unitsPerTurn,
+                                                                      int sensitivity, short threshold)
     {
         if (!OperatingSystem.IsWindows())
             Assert.Ignore("The SDL fixture uses Windows native window binaries.");
 
         AddStep("load DP gameplay", () => { longNoteMode = null; mineAtCheckpoint = false; layout = variant; LoadPlayer(); });
         AddUntilStep("game ready", () => Player.IsLoaded && Player.LoadedBeatmapSuccessfully && Player.Alpha == 1);
-        AddStep("play the right scratch with one calibrated disk followed by an empty slot", () =>
+        AddStep("play the right scratch with one disk followed by an empty slot", () =>
         {
             using var window = new BmsControllerSdlCaptureTest.FrameworkWindow();
             var id = window.AttachJoystick(false);
@@ -494,7 +501,10 @@ public partial class TestSceneBmsControllerDispatchTiming : BmsPlayerTestScene
                 var slot = setup.Devices.Single();
                 var firmware = profiles.GetFirmware(slot);
                 profiles.Controllers[slot.ControllerId].Firmware[slot.FirmwareId] =
-                    firmware with { Disks = [firmware.Disks.Single(), new(BmsControllerScratchKind.None)] };
+                    firmware with
+                    {
+                        Disks = [new(BmsControllerScratchKind.Analog, 0, period, unitsPerTurn, sensitivity, AssumeNominalPeriod: period == null), new(BmsControllerScratchKind.None)],
+                    };
                 return profiles with { Setups = [setup with { Player = 2 }] };
             }), Is.True);
             input.MaintainControllers(window.Window, config, true);
@@ -507,7 +517,13 @@ public partial class TestSceneBmsControllerDispatchTiming : BmsPlayerTestScene
                 window.SetAxis(id, 1, 1300);
                 input.UpdateSubTree();
                 Assert.That(input.KeyBindingContainer.PressedActions, Is.Empty, "The second channel is unrelated");
-                window.SetAxis(id, 0, 1200);
+                if (threshold > 1)
+                {
+                    window.SetAxis(id, 0, (short)(1000 + threshold - 1));
+                    input.UpdateSubTree();
+                    Assert.That(input.KeyBindingContainer.PressedActions, Is.Empty, "One SDL unit below the independent threshold");
+                }
+                window.SetAxis(id, 0, (short)(1000 + threshold));
                 input.UpdateSubTree();
                 Assert.That(input.KeyBindingContainer.PressedActions, Is.EqualTo(new[] { BmsAction.P2Scratch }));
                 window.SetAxis(id, 0, 1000);

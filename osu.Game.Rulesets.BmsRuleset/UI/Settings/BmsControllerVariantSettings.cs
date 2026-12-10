@@ -34,8 +34,14 @@ internal sealed partial class BmsControllerVariantSettings(
         FlowContent.Spacing = new Vector2(0, 3);
         base.LoadComplete();
         group.Collapsed += Stop;
+        group.Expanded += Render;
         Config?.BindWith(BmsRulesetSetting.ControllerSupportEnabled, enabled);
-        enabled.ValueChanged += change => { if (!change.NewValue) Stop(); };
+        enabled.ValueChanged += change =>
+        {
+            if (!change.NewValue)
+                Stop();
+            Scheduler.AddOnce(Render);
+        };
     }
 
     protected override void Dispose(bool isDisposing)
@@ -43,6 +49,7 @@ internal sealed partial class BmsControllerVariantSettings(
         if (isDisposing)
         {
             group.Collapsed -= Stop;
+            group.Expanded -= Render;
             enabled.UnbindAll();
         }
         base.Dispose(isDisposing);
@@ -60,17 +67,25 @@ internal sealed partial class BmsControllerVariantSettings(
         }
 
         var chosen = selectedSetup(profiles);
-        var choices = profiles.GetSlots().Prepend(default);
+        var inventory = Config.Get<bool>(BmsRulesetSetting.ControllerSupportEnabled) ? BmsControllerCapture.ConnectedDevices(Host.Window) : [];
+        var slots = profiles.GetSlots();
+        var registry = profiles.CreateRegistry(slots);
+        registry.UpdateDevices(inventory, slots, Config.IdentifiedControllers);
+        var unknown = inventory.Where(pad => !Enumerable.Range(0, slots.Length).Any(i => registry.GetDevice(i) == pad.Id))
+                               .ToDictionary(pad => new BmsControllerSlot(Guid.Empty, Guid.NewGuid()));
+        var choices = slots.Concat(unknown.Keys).Prepend(default);
         var initial = profiles.Selected.ContainsKey(variant) ? default : automatic;
         if (initial == automatic)
             choices = choices.Prepend(automatic);
         AddChoices(doublePlay ? BmsStrings.ControllerPlayer(1) : BmsStrings.ControllerProfile, choices,
-            chosen?.DeviceForPlayer(1) ?? initial, profileName, slot => select(slot, 1));
+            chosen?.DeviceForPlayer(1) ?? initial, profileName, slot => select(slot, 1, unknown));
         if (doublePlay)
-            AddChoices(BmsStrings.ControllerPlayer(2), choices, chosen?.DeviceForPlayer(2) ?? initial, profileName, slot => select(slot, 2));
+            AddChoices(BmsStrings.ControllerPlayer(2), choices, chosen?.DeviceForPlayer(2) ?? initial, profileName, slot => select(slot, 2, unknown));
 
         LocalisableString profileName(BmsControllerSlot slot) => slot == automatic ? BmsStrings.ControllerAutomatic
-            : slot == default ? BmsStrings.ControllerUnassigned : ProfileName(profiles, slot);
+            : slot == default ? BmsStrings.ControllerUnassigned
+            : unknown.TryGetValue(slot, out var pad) ? BmsStrings.ControllerConnectionName(pad.Name is { } name ? (LocalisableString)name : BmsStrings.ControllerUnnamed,
+                Array.IndexOf(inventory, pad) + 1) : ProfileName(profiles, slot);
 
         if (chosen != null && chosen.Devices.Length > 0)
         {
@@ -117,14 +132,46 @@ internal sealed partial class BmsControllerVariantSettings(
     private BmsControllerSetup? selectedSetup(BmsControllerProfiles profiles) =>
         profiles.Setups.FirstOrDefault(setup => setup.Id == profiles.Selected.GetValueOrDefault(variant));
 
-    private void select(BmsControllerSlot slot, int player)
+    private void select(BmsControllerSlot slot, int player, Dictionary<BmsControllerSlot, BmsControllerDevice> unknown, bool confirmed = false)
     {
         Stop();
-        SaveProfiles(profiles =>
+        if (!confirmed && unknown.TryGetValue(slot, out var duplicate)
+            && unknown.Values.Count(pad => BmsControllerProfiles.Indistinguishable(duplicate, pad)) > 1)
         {
+            if (Start(input =>
+                {
+                    if (input.Kind == BmsControllerEventKind.Button && input.Value != 0 && input.DeviceId == duplicate.Id)
+                        select(slot, player, unknown, confirmed: true);
+                    else if (input.Kind == BmsControllerEventKind.Disconnected && input.DeviceId == duplicate.Id)
+                        Stop();
+                }))
+            {
+                Status.Text = BmsStrings.ControllerPressButton;
+                Scheduler.AddOnce(Render);
+            }
+            return;
+        }
+
+        var ambiguous = false;
+        var registered = default(BmsControllerSlot);
+        var saved = SaveProfiles(profiles =>
+        {
+            if (unknown.TryGetValue(slot, out var pad))
+            {
+                var inventory = BmsControllerCapture.ConnectedDevices(Host.Window);
+                if (!inventory.Contains(pad))
+                    return null;
+                registered = profiles.Register(pad, inventory, Config.IdentifiedControllers, confirmed);
+                if (registered == default)
+                {
+                    ambiguous = true;
+                    return null;
+                }
+            }
+            var choice = registered == default ? slot : registered;
             var previous = selectedSetup(profiles);
-            var first = player == 1 ? slot : previous?.DeviceForPlayer(1) ?? default;
-            var second = !doublePlay ? default : player == 2 ? slot : previous?.DeviceForPlayer(2) ?? default;
+            var first = player == 1 ? choice : previous?.DeviceForPlayer(1) ?? default;
+            var second = !doublePlay ? default : player == 2 ? choice : previous?.DeviceForPlayer(2) ?? default;
             var slots = new[] { first, second }.Where(device => device != default).Distinct().ToArray();
             if (slots.Length == 0)
             {
@@ -148,6 +195,10 @@ internal sealed partial class BmsControllerVariantSettings(
             profiles.Selected[variant] = setup.Id;
             return profiles;
         });
+        if (saved && registered != default && unknown.TryGetValue(slot, out var source))
+            Config.IdentifiedControllers[registered] = source.Id;
+        if (ambiguous)
+            Status.Text = BmsStrings.ControllerNeedsIdentification;
     }
 
     private static BmsControllerSetup retainBindings(BmsControllerSetup previous, BmsControllerSetup next)
@@ -214,7 +265,7 @@ internal sealed partial class BmsControllerVariantSettings(
             }
 
             var conflict = false;
-            if (disk.IsCalibrated && Start(static _ => { }))
+            if (disk.CanPlay && Start(static _ => { }))
             {
                 if (Connected(profiles, setup.Devices[slot]) is { } device)
                     conflict = hasConventionalConflict(Capture!.InspectAxisKeys(device, axis));
@@ -223,8 +274,11 @@ internal sealed partial class BmsControllerVariantSettings(
 
             if (update(setup.Id, current => current with { Scratch = [.. current.Scratch.Where(binding => binding.Action != forward(action)
                  && (binding.DeviceSlot != slot || binding.Disk != scratch.Index)), new(slot, scratch.Index, forward(action))] }))
-                Status.Text = !disk.IsCalibrated ? BmsStrings.ControllerScratchNeedsCalibration
+            {
+                Config.ControllerTrace?.Record($"scratch assignment action={action} axis={axis} ready={disk.CanPlay} conflict={conflict}");
+                Status.Text = !disk.CanPlay ? BmsStrings.ControllerScratchNeedsCalibration
                     : conflict ? BmsStrings.ControllerConventionalConflict : BmsStrings.ControllerAssigned;
+            }
             return;
         }
 
@@ -245,17 +299,22 @@ internal sealed partial class BmsControllerVariantSettings(
             var saved = conventionalConflict ? BmsStrings.ControllerConventionalConflict : BmsStrings.ControllerAssigned;
             if (setup.Buttons.Any(binding => binding.DeviceSlot == slot && binding.Button == input.Channel && binding.Action != action))
             {
+                Config.ControllerTrace?.Record($"button assignment rejected: conflict action={action} instance={input.DeviceId} control={input.Channel}");
                 Status.Text = BmsStrings.ControllerConflict;
                 return;
             }
 
             if (update(setup.Id, current => current with { Buttons = [.. current.Buttons.Where(binding =>
                 binding.DeviceSlot != slot || binding.Button != input.Channel), new(slot, input.Channel, action)] }))
+            {
+                Config.ControllerTrace?.Record($"button assigned action={action} instance={input.DeviceId} control={input.Channel} conventional-conflict={conventionalConflict}");
                 Status.Text = saved;
+            }
         }))
             return;
 
         targetDevice = Connected(profiles, setup.Devices[slot]);
+        Config.ControllerTrace?.Record($"button assignment requested action={action} instance={targetDevice}");
         if (targetDevice is not { } id || !Capture!.TryBeginAssignment(id))
         {
             Stop();

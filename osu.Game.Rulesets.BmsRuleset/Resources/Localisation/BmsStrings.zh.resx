@@ -485,6 +485,8 @@
   <data name="controller_connection_name" xml:space="preserve"><value>{0} · 连接 {1}</value></data>
   <data name="controller_axis" xml:space="preserve"><value>轴 {0}</value></data>
   <data name="controller_axis_label" xml:space="preserve"><value>搓盘轴</value></data>
+  <data name="controller_nominal_period" xml:space="preserve"><value>假定为全范围循环 SDL 轴</value></data>
+  <data name="controller_normalized_sensitivity" xml:space="preserve"><value>归一化灵敏度按轴周期的比例计算。物理校准后可使用以角度为单位的灵敏度。</value></data>
   <data name="controller_axis_reading" xml:space="preserve"><value>轴 {0} · 值 {1} · 方向 {2:+0;-0;0}</value></data>
   <data name="controller_axis_raw_reading" xml:space="preserve"><value>轴 {0} · 原始值 {1}</value></data>
   <data name="controller_units_per_turn" xml:space="preserve"><value>每物理转一圈的 SDL 单位数</value></data>
@@ -506,15 +508,20 @@
   <data name="controller_disconnected" xml:space="preserve"><value>控制器已断开</value></data>
   <data name="controller_monitor" xml:space="preserve"><value>监视输入</value></data>
   <data name="controller_stop_monitor" xml:space="preserve"><value>停止监视</value></data>
-  <data name="controller_create_bms" xml:space="preserve"><value>创建 BMS 控制器配置</value></data>
-  <data name="controller_create_pms" xml:space="preserve"><value>创建 PMS 控制器配置</value></data>
+  <data name="controller_choose_in_bindings" xml:space="preserve"><value>要设置新控制器，请在 BMS 按键绑定的「控制器」组中选择它。</value></data>
+  <data name="controller_forget" xml:space="preserve"><value>忘记控制器</value></data>
+  <data name="controller_forget_prompt" xml:space="preserve"><value>忘记此控制器并移除其已保存的校准、按键和组合配置？</value></data>
+  <data name="controller_needs_identification" xml:space="preserve"><value>请先在「设备：BMS / PMS 控制器」中辨识此控制器，再进行绑定。</value></data>
+  <data name="controller_start_trace" xml:space="preserve"><value>开始记录控制器诊断</value></data>
+  <data name="controller_copy_trace" xml:space="preserve"><value>复制控制器诊断并停止记录</value></data>
+  <data name="controller_trace_copied" xml:space="preserve"><value>已复制控制器诊断记录。</value></data>
   <data name="controller_add_firmware" xml:space="preserve"><value>另存为其他固件模式</value></data>
   <data name="controller_identify" xml:space="preserve"><value>按键识别控制器</value></data>
   <data name="controller_disk" xml:space="preserve"><value>搓盘</value></data>
   <data name="controller_scratch_type" xml:space="preserve"><value>搓盘类型</value></data>
   <data name="controller_choose_scratch_type" xml:space="preserve"><value>在设置 → 输入 → 设备：BMS / PMS 控制器中，选择对应的 BMS 配置，并将搓盘类型设为模拟或数字。</value></data>
   <data name="controller_choose_scratch_axis" xml:space="preserve"><value>在设置 → 输入 → 设备：BMS / PMS 控制器中打开“监视输入”，选择搓盘轴，然后选择“校准搓盘”。</value></data>
-  <data name="controller_scratch_needs_calibration" xml:space="preserve"><value>已保存轴绑定。游玩前，请打开设置 → 输入 → 设备：BMS / PMS 控制器，打开“监视输入”并校准此搓盘。</value></data>
+  <data name="controller_scratch_needs_calibration" xml:space="preserve"><value>已保存轴绑定。请在“设备：BMS / PMS 控制器”中确认这是全范围循环 SDL 轴，或设置已知周期。</value></data>
   <data name="controller_analog" xml:space="preserve"><value>模拟</value></data>
   <data name="controller_digital" xml:space="preserve"><value>数字</value></data>
   <data name="controller_no_scratch" xml:space="preserve"><value>无搓盘</value></data>
@@ -525,6 +532,9 @@
   <data name="controller_finish_calibration" xml:space="preserve"><value>完成校准</value></data>
   <data name="controller_calibration" xml:space="preserve"><value>校准 · 每转 {0} 单位 · 周期 {1}</value></data>
   <data name="controller_calibration_unavailable" xml:space="preserve"><value>无法确定可靠的校准范围。请检查所选轴和固件模式。</value></data>
+  <data name="controller_advanced" xml:space="preserve"><value>控制器高级设置</value></data>
+  <data name="controller_calibration_needs_isolation" xml:space="preserve"><value>要从此位置校准，请暂时关闭“设备：摇杆 / 手柄”，然后重试。</value></data>
+  <data name="controller_calibration_needs_period" xml:space="preserve"><value>无法测量可靠的周期。请输入已知的固件周期，或完整转动一圈后重试。</value></data>
   <data name="controller_rotate_once" xml:space="preserve"><value>请沿同一方向缓慢旋转一整圈，然后完成校准。</value></data>
   <data name="controller_conventional_conflict" xml:space="preserve"><value>已保存。此控制也与常规绑定匹配。</value></data>
   <data name="controller_period" xml:space="preserve"><value>已知固件周期（可选）</value></data>

@@ -21,6 +21,7 @@ internal enum BmsControllerEventKind
     Axis,
     AxisBaseline,
     AxisBaselineMissing,
+    Hat,
 }
 
 internal readonly record struct BmsControllerEvent(BmsControllerEventKind Kind, uint? DeviceId, ulong TimestampNanoseconds, byte Channel = 0, short Value = 0, bool Isolated = false);
@@ -50,6 +51,8 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
     private bool faulted;
     private readonly Func<int, uint?> resolveSdl2DeviceIndex;
     private long droppedEvents;
+    internal volatile BmsControllerTrace? Trace;
+    internal string Backend => sdl3 ? "SDL3" : "SDL2";
     private int dispatchedCount;
     private ulong dispatchTime;
     private ulong closedDispatchTime;
@@ -84,14 +87,10 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
             BmsControllerCapture? capture = null;
             try
             {
-                var framework = typeof(IWindow).Assembly;
-                var sdl3 = framework.GetType("osu.Framework.Platform.SDL3.SDL3Window")?.IsInstanceOfType(window) == true;
-                var backend = sdl3 ? "SDL3" : "SDL2";
-                var windowType = framework.GetType($"osu.Framework.Platform.{backend}.{backend}Window");
-
-                if (windowType?.IsInstanceOfType(window) != true)
+                if (getWindowType(window, out var sdl3) is not { } windowType)
                     return null;
 
+                var backend = sdl3 ? "SDL3" : "SDL2";
                 var initialized = sdl3 ? SDL_WasInit(SDL_InitFlags.SDL_INIT_JOYSTICK) != 0 : Sdl2.SDL_WasInit(Sdl2.SDL_INIT_JOYSTICK) != 0;
                 if (!initialized)
                     return null;
@@ -228,13 +227,41 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
         }
     }
 
+    private static Type? getWindowType(IWindow? window, out bool sdl3)
+    {
+        var framework = typeof(IWindow).Assembly;
+        var type = framework.GetType("osu.Framework.Platform.SDL3.SDL3Window");
+        sdl3 = type?.IsInstanceOfType(window) == true;
+        if (sdl3)
+            return type;
+        type = framework.GetType("osu.Framework.Platform.SDL2.SDL2Window");
+        return type?.IsInstanceOfType(window) == true ? type : null;
+    }
+
+    internal static BmsControllerDevice[] ConnectedDevices(IWindow? window)
+    {
+        try
+        {
+            if (getWindowType(window, out var isSdl3) == null)
+                return [];
+            return isSdl3
+                ? SDL_WasInit(SDL_InitFlags.SDL_INIT_JOYSTICK) != 0 ? snapshotSdl3() : []
+                : Sdl2.SDL_WasInit(Sdl2.SDL_INIT_JOYSTICK) != 0 ? snapshotSdl2() : [];
+        }
+        catch (Exception exception)
+        {
+            BmsLogger.Error(exception, "BMS controller enumeration failed.");
+            return [];
+        }
+    }
+
     internal BmsControllerDevice[] SnapshotDevices()
     {
         lock (sessionGate)
         {
             try
             {
-                return ReferenceEquals(active, this) && !IsFaulted ? sdl3 ? snapshotSdl3() : snapshotSdl2() : [];
+                return ReferenceEquals(active, this) && !IsFaulted ? sdl3 ? snapshotSdl3(Trace) : snapshotSdl2(Trace) : [];
             }
             catch (Exception exception)
             {
@@ -486,12 +513,19 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
                 }
             }
 
-            if (!gamepad && !remapped && !capture.stopped && !capture.IsFaulted)
+            var running = !capture.stopped && !capture.IsFaulted;
+            var eligible = !gamepad && !remapped && input.Kind != BmsControllerEventKind.Hat && running;
+            var full = eligible && capture.events.Count >= capture.capacity;
+            if (full)
+                Interlocked.Increment(ref capture.droppedEvents);
+            else if (eligible)
+                capture.events.Enqueue(input with { Isolated = suppress });
+
+            if (capture.Trace is { AcceptsEvents: true } trace)
             {
-                if (capture.events.Count < capture.capacity)
-                    capture.events.Enqueue(input with { Isolated = suppress });
-                else
-                    Interlocked.Increment(ref capture.droppedEvents);
+                var reason = !running ? "capture-inactive" : remapped ? "remapped" : gamepad ? "gamepad-mirror"
+                    : input.Kind == BmsControllerEventKind.Hat ? "hat-unsupported" : full ? "queue-full" : "queued";
+                trace.Record($"{input.TimestampNanoseconds} {(gamepad || remapped ? "Gamepad" : "Joystick")} {input.Kind} id={input.DeviceId} control={input.Channel} value={input.Value} {reason} suppressed={suppress}");
             }
             return !suppress;
         }
@@ -513,6 +547,8 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
                     => dispatch(__instance, new(BmsControllerEventKind.Button, (uint)__0.jbutton.which, __0.jbutton.timestamp, __0.jbutton.button, __0.jbutton.down ? (short)1 : (short)0)),
                 SDL_EventType.SDL_EVENT_JOYSTICK_AXIS_MOTION
                     => dispatch(__instance, new(BmsControllerEventKind.Axis, (uint)__0.jaxis.which, __0.jaxis.timestamp, __0.jaxis.axis, __0.jaxis.value)),
+                SDL_EventType.SDL_EVENT_JOYSTICK_HAT_MOTION when capture.Trace != null
+                    => dispatch(__instance, new(BmsControllerEventKind.Hat, (uint)__0.jhat.which, __0.jhat.timestamp, __0.jhat.hat, __0.jhat.value)),
                 SDL_EventType.SDL_EVENT_GAMEPAD_BUTTON_DOWN or SDL_EventType.SDL_EVENT_GAMEPAD_BUTTON_UP
                     => dispatch(__instance, new(BmsControllerEventKind.Button, (uint)__0.gbutton.which, __0.gbutton.timestamp, __0.gbutton.button, __0.gbutton.down ? (short)1 : (short)0), gamepad: true),
                 SDL_EventType.SDL_EVENT_GAMEPAD_AXIS_MOTION
@@ -544,6 +580,8 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
                     => dispatch(__instance, new(BmsControllerEventKind.Button, (uint)__0.jbutton.which, __0.jbutton.timestamp * nanoseconds_per_millisecond, __0.jbutton.button, __0.jbutton.state)),
                 Sdl2.SDL_EventType.SDL_JOYAXISMOTION
                     => dispatch(__instance, new(BmsControllerEventKind.Axis, (uint)__0.jaxis.which, __0.jaxis.timestamp * nanoseconds_per_millisecond, __0.jaxis.axis, __0.jaxis.axisValue)),
+                Sdl2.SDL_EventType.SDL_JOYHATMOTION when capture.Trace != null
+                    => dispatch(__instance, new(BmsControllerEventKind.Hat, (uint)__0.jhat.which, __0.jhat.timestamp * nanoseconds_per_millisecond, __0.jhat.hat, __0.jhat.hatValue)),
                 Sdl2.SDL_EventType.SDL_CONTROLLERBUTTONDOWN or Sdl2.SDL_EventType.SDL_CONTROLLERBUTTONUP
                     => dispatch(__instance, new(BmsControllerEventKind.Button, (uint)__0.cbutton.which, __0.cbutton.timestamp * nanoseconds_per_millisecond, __0.cbutton.button, __0.cbutton.state), gamepad: true),
                 Sdl2.SDL_EventType.SDL_CONTROLLERAXISMOTION
@@ -565,7 +603,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
         return id < 0 ? null : (uint)id;
     }
 
-    private static BmsControllerDevice[] snapshotSdl3()
+    private static BmsControllerDevice[] snapshotSdl3(BmsControllerTrace? trace = null)
     {
         SDL_LockJoysticks();
         try
@@ -578,12 +616,18 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
             for (var i = 0; i < result.Length; i++)
             {
                 var id = ids[i];
+                if (trace != null)
+                    SDL_ClearError();
                 var joystick = SDL_GetJoystickFromID(id);
+                var lookupError = trace != null && joystick == null ? SDL_GetError() : null;
                 result[i] = new BmsControllerDevice((uint)id, model(SDL_GetJoystickGUIDForID(id)),
                     Marshal.PtrToStringUTF8((nint)Unsafe_SDL_GetJoystickNameForID(id)),
                     joystick == null ? null : Marshal.PtrToStringUTF8((nint)Unsafe_SDL_GetJoystickSerial(joystick)),
                     Marshal.PtrToStringUTF8((nint)Unsafe_SDL_GetJoystickPathForID(id)),
                     joystick == null ? null : SDL_GetNumJoystickAxes(joystick), joystick == null ? null : SDL_GetNumJoystickButtons(joystick));
+                if (trace != null)
+                    logDevice(trace, result[i], SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id),
+                        joystick == null ? null : SDL_GetNumJoystickHats(joystick), lookupError);
             }
 
             return result;
@@ -594,7 +638,7 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
         }
     }
 
-    private static BmsControllerDevice[] snapshotSdl2()
+    private static BmsControllerDevice[] snapshotSdl2(BmsControllerTrace? trace = null)
     {
         Sdl2.SDL_LockJoysticks();
         try
@@ -607,10 +651,16 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
                 if (id < 0)
                     continue;
 
+                if (trace != null)
+                    Sdl2.SDL_ClearError();
                 var joystick = Sdl2.SDL_JoystickFromInstanceID(id);
+                var lookupError = trace != null && joystick == 0 ? Sdl2.SDL_GetError() : null;
                 devices.Add(new BmsControllerDevice((uint)id, model(Sdl2.SDL_JoystickGetDeviceGUID(i)), Sdl2.SDL_JoystickNameForIndex(i),
                     joystick == 0 ? null : Sdl2.SDL_JoystickGetSerial(joystick), null,
                     joystick == 0 ? null : Sdl2.SDL_JoystickNumAxes(joystick), joystick == 0 ? null : Sdl2.SDL_JoystickNumButtons(joystick)));
+                if (trace != null)
+                    logDevice(trace, devices[^1], Sdl2.SDL_JoystickGetDeviceVendor(i), Sdl2.SDL_JoystickGetDeviceProduct(i),
+                        joystick == 0 ? null : Sdl2.SDL_JoystickNumHats(joystick), lookupError);
             }
 
             return [.. devices];
@@ -620,6 +670,10 @@ internal sealed unsafe class BmsControllerCapture : IDisposable
             Sdl2.SDL_UnlockJoysticks();
         }
     }
+
+    private static void logDevice(BmsControllerTrace trace, BmsControllerDevice device, ushort vendor, ushort product, int? hats, string? lookupError)
+        => trace.Record($"device id={device.Id} name={device.Name} guid={device.Model} vid={vendor:X4} pid={product:X4} "
+                        + $"handle={(hats.HasValue ? "open" : "missing")} axes={device.Axes} buttons={device.Buttons} hats={hats} lookupError={lookupError}");
 
     private static string model<T>(T guid) where T : unmanaged => Convert.ToHexString(new ReadOnlySpan<byte>(&guid, sizeof(T)));
 }

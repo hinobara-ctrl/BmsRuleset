@@ -901,6 +901,10 @@ public static class BmsStrings
     public static LocalisableString ControllerConnectionName(LocalisableString name, int index) => get("controller_connection_name", name, index);
     public static LocalisableString ControllerAxis(int axis) => get("controller_axis", axis);
     public static LocalisableString ControllerAxisLabel => get("controller_axis_label");
+
+    public static LocalisableString ControllerNominalPeriod => get("controller_nominal_period");
+
+    public static LocalisableString ControllerNormalizedSensitivity => get("controller_normalized_sensitivity");
     public static LocalisableString ControllerAxisReading(int axis, int value, int direction) => get("controller_axis_reading", axis, value, direction);
     public static LocalisableString ControllerAxisRawReading(int axis, int value) => get("controller_axis_raw_reading", axis, value);
     public static LocalisableString ControllerUnitsPerTurn => get("controller_units_per_turn");
@@ -923,8 +927,13 @@ public static class BmsStrings
     public static LocalisableString ControllerDisconnected => get("controller_disconnected");
     public static LocalisableString ControllerMonitor => get("controller_monitor");
     public static LocalisableString ControllerStopMonitor => get("controller_stop_monitor");
-    public static LocalisableString ControllerCreateBms => get("controller_create_bms");
-    public static LocalisableString ControllerCreatePms => get("controller_create_pms");
+    public static LocalisableString ControllerChooseInBindings => get("controller_choose_in_bindings");
+    public static LocalisableString ControllerForget => get("controller_forget");
+    public static LocalisableString ControllerForgetPrompt => get("controller_forget_prompt");
+    public static LocalisableString ControllerNeedsIdentification => get("controller_needs_identification");
+    public static LocalisableString ControllerStartTrace => get("controller_start_trace");
+    public static LocalisableString ControllerCopyTrace => get("controller_copy_trace");
+    public static LocalisableString ControllerTraceCopied => get("controller_trace_copied");
     public static LocalisableString ControllerAddFirmware => get("controller_add_firmware");
     public static LocalisableString ControllerIdentify => get("controller_identify");
     public static LocalisableString ControllerDisk => get("controller_disk");
@@ -942,6 +951,12 @@ public static class BmsStrings
     public static LocalisableString ControllerFinishCalibration => get("controller_finish_calibration");
     public static LocalisableString ControllerCalibration(int units, int period) => get("controller_calibration", units, period);
     public static LocalisableString ControllerCalibrationUnavailable => get("controller_calibration_unavailable");
+
+    public static LocalisableString ControllerAdvanced => get("controller_advanced");
+
+    public static LocalisableString ControllerCalibrationNeedsIsolation => get("controller_calibration_needs_isolation");
+
+    public static LocalisableString ControllerCalibrationNeedsPeriod => get("controller_calibration_needs_period");
     public static LocalisableString ControllerRotateOnce => get("controller_rotate_once");
 
     public static LocalisableString ControllerConventionalConflict => get("controller_conventional_conflict");

@@ -126,6 +126,7 @@ internal static partial class BmsControllerSettingsIntegration
     {
         internal readonly FillFlowContainer Body = new() { RelativeSizeAxes = Axes.X, AutoSizeAxes = Axes.Y, Direction = FillDirection.Vertical };
         internal event Action? Collapsed;
+        internal event Action? Expanded;
         private readonly LocalisableString title;
         private bool expanded;
         private bool searching;
@@ -150,6 +151,8 @@ internal static partial class BmsControllerSettingsIntegration
             expanded = !expanded;
             if (!expanded)
                 Collapsed?.Invoke();
+            else
+                Expanded?.Invoke();
             updateExpansion();
         }
 

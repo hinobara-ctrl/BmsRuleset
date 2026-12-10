@@ -40,12 +40,17 @@ public partial class BmsControllerBindingsTest
     }
 
     [Test]
-    public void CalibrationOnlyInfersTheFullRangeFromAnObservedEndpointCrossing()
+    public void CalibrationInfersFullRangeOnlyWithEndpointsAndAConsistentCrossing()
     {
         Assert.Multiple(() =>
         {
             Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, 16000, 32767, -32768, -16000, 0], null),
                 Is.EqualTo((65536, 65536)));
+            // Both endpoints are observed elsewhere; each actual wrap skips at least one endpoint.
+            Assert.That(BmsControllerDeviceSettings.MeasureCalibration(
+                [20000, 32767, -32000, -30000, -15000, 0, 16000, 32000, -32768, -18000, 0, 20000], null),
+                Is.EqualTo((65536, 131072)));
+            Assert.That(BmsControllerDeviceSettings.MeasureCalibration([32767, -32768], null), Is.Null);
             Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, 16000, 32760, -32760, -16000, 0], null), Is.Null);
             Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, 16000, 32767, 20000, -5000, -32768, -16000, 0], null), Is.Null);
         });
@@ -64,6 +69,80 @@ public partial class BmsControllerBindingsTest
             Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, 80, 0], 256), Is.Null);
             Assert.That(BmsControllerDeviceSettings.MeasureCalibration([0, -90, 70, 0], 256), Is.EqualTo((256, 256)));
         });
+    }
+
+    [Test]
+    public void RegistersOnlyOnDemandAndRecoversTheSamePhysicalProfileAcrossPorts()
+    {
+        var initial = new BmsControllerDevice(10, "same", "Control", "serial A", "port A", 2, 12);
+        var other = initial with { Id = 20, Serial = "serial B", Path = "port B" };
+        var profiles = new BmsControllerProfiles([], [], []);
+        var slot = profiles.Register(initial, [initial, other], new Dictionary<BmsControllerSlot, uint>());
+        Assert.That(profiles.Controllers.Keys, Is.EqualTo(new[] { slot.ControllerId }));
+        var mode = profiles.GetFirmware(slot);
+        var physical = new BmsControllerDisk(BmsControllerScratchKind.Analog, 1, 256, 768, 65, true);
+        profiles.Controllers[slot.ControllerId].Firmware[slot.FirmwareId] = mode with { Disks = [physical] };
+
+        var reloaded = JsonSerializer.Deserialize<BmsControllerProfiles>(JsonSerializer.Serialize(profiles))!;
+        var replugged = initial with { Id = 30, Path = "port C" };
+        Assert.That(reloaded.Register(replugged, [other, replugged], new Dictionary<BmsControllerSlot, uint>()), Is.EqualTo(slot));
+        Assert.That(reloaded.GetFirmware(slot).Disks.Single(), Is.EqualTo(physical));
+        var second = reloaded.Register(other, [other, replugged], new Dictionary<BmsControllerSlot, uint>());
+        Assert.That(second.ControllerId, Is.Not.EqualTo(slot.ControllerId));
+        Assert.That(reloaded.Controllers, Has.Count.EqualTo(2));
+    }
+
+    [Test]
+    public void IndistinguishableDevicesRequirePhysicalConfirmationAndDoNotStealProfiles()
+    {
+        var left = new BmsControllerDevice(11, "same", "Controller", null, null, 2, 12);
+        var right = left with { Id = 23 };
+        var profiles = new BmsControllerProfiles([], [], []);
+        var identified = new Dictionary<BmsControllerSlot, uint>();
+        Assert.That(profiles.Register(right, [left, right], identified), Is.EqualTo(default(BmsControllerSlot)));
+        Assert.That(profiles.Controllers, Is.Empty);
+        var rightSlot = profiles.Register(right, [left, right], identified, confirmed: true);
+        identified.Add(rightSlot, right.Id);
+        var leftSlot = profiles.Register(left, [left, right], identified, confirmed: true);
+        Assert.That(leftSlot.ControllerId, Is.Not.EqualTo(rightSlot.ControllerId));
+        Assert.That(profiles.Controllers, Has.Count.EqualTo(2));
+
+        identified.Clear();
+        Assert.That(profiles.Register(left, [left, right], identified, confirmed: true), Is.EqualTo(default(BmsControllerSlot)));
+        Assert.That(profiles.Controllers, Has.Count.EqualTo(2));
+        Assert.That(profiles.Register(left, [left, right], new Dictionary<BmsControllerSlot, uint> { [leftSlot] = left.Id }), Is.EqualTo(leftSlot));
+    }
+
+    [TestCase(BmsLayoutVariant.Bms5KDouble)]
+    [TestCase(BmsLayoutVariant.Bme7KDouble)]
+    [TestCase(BmsLayoutVariant.Pms9KDouble)]
+    public void ForgetRemovesBothKindsOfDependentDpSetupWithoutReassigningEitherSide(BmsLayoutVariant variant)
+    {
+        var first = new BmsControllerDevice(10, "first", "First", null, "path A");
+        var second = new BmsControllerDevice(20, "second", "Second", null, "path B");
+        var profiles = new BmsControllerProfiles([], [], []);
+        var identified = new Dictionary<BmsControllerSlot, uint>();
+        var a = profiles.Register(first, [first, second], identified);
+        var b = profiles.Register(second, [first, second], identified);
+        var mixed = new BmsControllerSetup(Guid.NewGuid(), variant, [a, b], [], []);
+        var complex = new BmsControllerSetup(Guid.NewGuid(), variant, [a], [], []);
+        var other = new BmsControllerSetup(Guid.NewGuid(), variant, [b], [], [], 2);
+        profiles = profiles with { Setups = [mixed, complex, other] };
+        profiles.Selected[variant] = mixed.Id;
+        profiles.Selected[BmsLayoutVariant.Bme7K] = Guid.Empty;
+
+        var reopened = JsonSerializer.Deserialize<BmsControllerProfiles>(JsonSerializer.Serialize(profiles.Forget(a.ControllerId)))!;
+        Assert.That(reopened.IsValid(), Is.True);
+        Assert.That(reopened.Controllers.Keys, Is.EqualTo(new[] { b.ControllerId }));
+        Assert.That(reopened.Setups.Select(setup => setup.Id), Is.EqualTo(new[] { other.Id }));
+        Assert.That(reopened.Setups.Single().DeviceForPlayer(1), Is.EqualTo(default(BmsControllerSlot)));
+        Assert.That(reopened.Setups.Single().DeviceForPlayer(2), Is.EqualTo(b));
+        Assert.That(reopened.IsExplicitlyUnassigned(variant), Is.True);
+        Assert.That(reopened.IsExplicitlyUnassigned(BmsLayoutVariant.Bme7K), Is.True);
+        Assert.That(reopened.Selected.ContainsKey(BmsLayoutVariant.Bms5K), Is.False);
+        var replacement = reopened.Register(first, [first, second], identified);
+        Assert.That(replacement.ControllerId, Is.Not.EqualTo(a.ControllerId));
+        Assert.That(reopened.Setups.Single().Id, Is.EqualTo(other.Id));
     }
 
     private static readonly BmsAction[] pms_actions =

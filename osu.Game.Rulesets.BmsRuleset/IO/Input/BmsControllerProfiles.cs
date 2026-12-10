@@ -14,12 +14,15 @@ internal enum BmsControllerScratchKind
 }
 
 internal sealed record BmsControllerDisk(BmsControllerScratchKind Kind, byte? Axis = null, int? Period = null,
-                                        int? UnitsPerTurn = null, decimal Deadzone = 50, bool Inverted = false)
+                                        int? UnitsPerTurn = null, decimal Deadzone = 50, bool Inverted = false, bool AssumeNominalPeriod = false)
 {
+    internal const int NominalSdlPeriod = 65536;
+    internal int? EffectivePeriod => Period ?? (AssumeNominalPeriod ? NominalSdlPeriod : null);
+    internal bool CanPlay => Kind == BmsControllerScratchKind.Analog && Axis.HasValue && EffectivePeriod >= 2;
     internal bool IsCalibrated => Kind == BmsControllerScratchKind.Analog && Axis.HasValue && Period >= 2 && UnitsPerTurn > 0;
 
     internal bool IsValid => Enum.IsDefined(Kind) && Deadzone is >= 0 and <= 100
-                             && (Period == null || Period is >= 2 and <= 65536) && (UnitsPerTurn == null || UnitsPerTurn > 0);
+                             && (Period == null || Period is >= 2 and <= NominalSdlPeriod) && (UnitsPerTurn == null || UnitsPerTurn > 0);
 }
 
 internal sealed record BmsControllerFirmware(BmsControllerDeviceIdentity Identity, BmsControllerDisk[] Disks);
@@ -62,6 +65,39 @@ internal sealed record BmsControllerProfiles(Dictionary<Guid, BmsPhysicalControl
 
     internal BmsControllerProfiles ResetBindings(Guid setupId) =>
         this with { Setups = Setups.Select(setup => setup.Id == setupId ? setup with { Buttons = [], Scratch = [] } : setup).ToArray() };
+
+    internal BmsControllerSlot Register(BmsControllerDevice device, BmsControllerDevice[] inventory,
+                                        IReadOnlyDictionary<BmsControllerSlot, uint> identified, bool confirmed = false)
+    {
+        var slots = GetSlots();
+        var registry = CreateRegistry(slots);
+        registry.UpdateDevices(inventory, slots, identified);
+        for (var i = 0; i < slots.Length; i++)
+            if (registry.GetDevice(i) == device.Id)
+                return slots[i];
+
+        if (Enumerable.Range(0, slots.Length).Any(i => registry.GetDevice(i) == null && GetFirmware(slots[i]).Identity.CanIdentify(device))
+            || (!confirmed && inventory.Count(other => Indistinguishable(device, other)) > 1))
+            return default;
+
+        var result = new BmsControllerSlot(Guid.NewGuid(), Guid.NewGuid());
+        Controllers.Add(result.ControllerId, new(device.Name, new() { [result.FirmwareId] = new(
+            new(device.Model, device.Serial, device.Path, device.Axes, device.Buttons), []) }));
+        return result;
+    }
+
+    internal static bool Indistinguishable(BmsControllerDevice first, BmsControllerDevice second) =>
+        first.Model == second.Model && first.Serial == second.Serial && first.Path == second.Path
+        && first.Axes == second.Axes && first.Buttons == second.Buttons;
+
+    internal BmsControllerProfiles Forget(Guid controller)
+    {
+        Controllers.Remove(controller);
+        var removed = Setups.Where(setup => setup.Devices.Any(slot => slot.ControllerId == controller)).Select(setup => setup.Id).ToHashSet();
+        foreach (var variant in Selected.Where(selection => removed.Contains(selection.Value)).Select(selection => selection.Key).ToArray())
+            Selected[variant] = Guid.Empty;
+        return this with { Setups = Setups.Where(setup => !removed.Contains(setup.Id)).ToArray() };
+    }
 
     internal bool IsValid() => Controllers != null && Setups != null && Selected != null
         && Controllers.All(entry => entry.Key != Guid.Empty && entry.Value?.Firmware is { Count: > 0 } firmware

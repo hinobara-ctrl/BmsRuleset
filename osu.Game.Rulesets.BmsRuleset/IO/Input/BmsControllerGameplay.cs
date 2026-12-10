@@ -138,12 +138,12 @@ internal sealed class BmsControllerGameplay(BmsControllerCapture capture, BmsCon
         foreach (var entry in setup.Scratch)
         {
             var disk = profiles.GetFirmware(setup.Devices[entry.DeviceSlot]).Disks[entry.Disk];
-            if (assigned[entry.DeviceSlot] is not { } device || !disk.IsCalibrated || disk.Axis is not { } channel
+            if (assigned[entry.DeviceSlot] is not { } device || !disk.CanPlay || disk.Axis is not { } channel || disk.EffectivePeriod is not { } period
                 || axes.Any(axis => axis.Device == device && axis.Channel == channel))
                 continue;
 
             if (capture.TryRequestAxisBaseline(device, channel))
-                axes.Add(new Axis(device, channel, new BmsAnalogScratchProcessor(disk.Period!.Value, disk.UnitsPerTurn!.Value,
+                axes.Add(new Axis(device, channel, new BmsAnalogScratchProcessor(period, disk.IsCalibrated ? disk.UnitsPerTurn!.Value : period,
                     disk.Deadzone, entry.Action, disk.Inverted)));
         }
     }

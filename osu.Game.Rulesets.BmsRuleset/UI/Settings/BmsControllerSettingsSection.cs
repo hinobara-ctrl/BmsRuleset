@@ -19,13 +19,14 @@ namespace osu.Game.Rulesets.BmsRuleset.UI.Settings;
 internal abstract partial class BmsControllerSettingsSection : SettingsSubsection
 {
     [Resolved]
-    private GameHost host { get; set; } = null!;
+    protected GameHost Host { get; private set; } = null!;
     [Resolved]
     private IRulesetConfigCache configurations { get; set; } = null!;
 
     protected BmsRulesetConfigManager Config { get; private set; } = null!;
     protected bool IgnoreProfileUpdates { get; set; }
     protected BmsControllerCapture? Capture { get; private set; }
+    protected ulong DispatchTime { get; private set; }
     protected readonly OsuSpriteText Status = new() { Padding = SettingsPanel.CONTENT_PADDING, RelativeSizeAxes = Axes.X, AllowMultiline = true };
     private static BmsControllerSettingsSection? captureOwner;
     private Bindable<string>? profilesChanged;
@@ -44,7 +45,7 @@ internal abstract partial class BmsControllerSettingsSection : SettingsSubsectio
         panel = this.FindClosestParent<SettingsPanel>();
         if (panel != null)
             panel.State.ValueChanged += visibilityChanged;
-        host.IsActive.ValueChanged += focusChanged;
+        Host.IsActive.ValueChanged += focusChanged;
         Render();
     }
 
@@ -68,12 +69,14 @@ internal abstract partial class BmsControllerSettingsSection : SettingsSubsectio
     {
         if (captureOwner != this)
             captureOwner?.Stop();
-        Capture ??= BmsControllerSettingsIntegration.Available ? BmsControllerCapture.TryStart(host.Window) : null;
+        Capture ??= BmsControllerSettingsIntegration.Available ? BmsControllerCapture.TryStart(Host.Window) : null;
         if (Capture == null)
         {
             Status.Text = BmsStrings.ControllerUnavailable;
             return false;
         }
+        Capture.Trace = Config.ControllerTrace;
+        Capture.Trace?.Record($"capture backend={Capture.Backend}");
         captureOwner = this;
         onInput = receive;
         return true;
@@ -104,9 +107,10 @@ internal abstract partial class BmsControllerSettingsSection : SettingsSubsectio
 
         try
         {
-            Capture.ReadDispatch(dispatch, out var dropped, out _);
+            DispatchTime = Capture.ReadDispatch(dispatch, out var dropped, out _);
             if (Capture.IsFaulted || dropped != 0)
             {
+                Capture.Trace?.Record($"capture stopped: faulted={Capture.IsFaulted}, queue-overflow={dropped}");
                 Stop();
                 Status.Text = BmsStrings.ControllerUnavailable;
                 return;
@@ -133,8 +137,8 @@ internal abstract partial class BmsControllerSettingsSection : SettingsSubsectio
                 profilesChanged.ValueChanged -= scheduleRender;
             if (panel != null)
                 panel.State.ValueChanged -= visibilityChanged;
-            if (host != null)
-                host.IsActive.ValueChanged -= focusChanged;
+            if (Host != null)
+                Host.IsActive.ValueChanged -= focusChanged;
         }
         base.Dispose(isDisposing);
     }
