@@ -79,6 +79,22 @@
   <data name="unlock_frame_rate_limit" xml:space="preserve"><value>解除帧率上限</value></data>
   <data name="unlock_frame_rate_limit_hint" xml:space="preserve"><value>在 BMS 游玩期间解除 osu! 的 1000 Hz 帧率与输入轮询上限。更大的 GC 和 GPU 压力可能造成额外卡顿，遇到时请关闭此选项。</value></data>
   <data name="beatmap_management" xml:space="preserve"><value>谱面管理</value></data>
+  <data name="backbeat_integration" xml:space="preserve"><value>Backbeat 集成</value></data>
+  <data name="backbeat_enable" xml:space="preserve"><value>启用 Backbeat 集成</value></data>
+  <data name="backbeat_choose_directory" xml:space="preserve"><value>选择 Backbeat 存储目录</value></data>
+  <data name="backbeat_directory_value" xml:space="preserve"><value>Backbeat 存储目录：{0}</value></data>
+  <data name="backbeat_directory_unset" xml:space="preserve"><value>尚未选择 Backbeat 存储目录</value></data>
+  <data name="backbeat_synchronise" xml:space="preserve"><value>立即同步</value></data>
+  <data name="backbeat_disabled" xml:space="preserve"><value>Backbeat 自动同步已关闭。</value></data>
+  <data name="backbeat_waiting" xml:space="preserve"><value>回到主菜单或选曲界面后将开始同步 Backbeat。</value></data>
+  <data name="backbeat_checking" xml:space="preserve"><value>正在查找 Backbeat 中已下载完成的谱面…</value></data>
+  <data name="backbeat_store_missing" xml:space="preserve"><value>请选择包含 backbeat.db 的 Backbeat 存储目录。</value></data>
+  <data name="backbeat_store_busy" xml:space="preserve"><value>Backbeat 存储正忙，稍后将重试同步。</value></data>
+  <data name="backbeat_store_error" xml:space="preserve"><value>无法读取 Backbeat 存储，请检查目录和 BMS 日志。</value></data>
+  <data name="backbeat_finished" xml:space="preserve"><value>Backbeat：已导入 {0:N0} 张谱面，跳过 {1:N0} 张。</value></data>
+  <data name="backbeat_retry" xml:space="preserve"><value>{0} 部分谱面将重新尝试导入，详情请查看 BMS 日志。</value></data>
+  <data name="backbeat_retry_paused" xml:space="preserve"><value>{0} 部分谱面仍待导入。请查看 BMS 日志，然后选择“立即同步”重试。</value></data>
+  <data name="backbeat_copy_limited" xml:space="preserve"><value>{0} Backbeat 缓存的资源副本已达到 {1:N0} MiB 上限。</value></data>
   <data name="show_bms_5k" xml:space="preserve"><value>显示 BMS 5K</value></data>
   <data name="show_bme_7k" xml:space="preserve"><value>显示 BME 7K</value></data>
   <data name="show_pms_9k" xml:space="preserve"><value>显示 PMS 9K</value></data>

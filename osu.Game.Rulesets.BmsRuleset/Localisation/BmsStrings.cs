@@ -468,6 +468,38 @@ public static class BmsStrings
 
     public static LocalisableString ImportBmsFiles => get("import_bms_files");
 
+    public static LocalisableString BackbeatIntegration => get("backbeat_integration");
+
+    public static LocalisableString BackbeatEnable => get("backbeat_enable");
+
+    public static LocalisableString BackbeatChooseDirectory => get("backbeat_choose_directory");
+
+    public static LocalisableString BackbeatDirectoryValue(string path) => get("backbeat_directory_value", path);
+
+    public static LocalisableString BackbeatDirectoryUnset => get("backbeat_directory_unset");
+
+    public static LocalisableString BackbeatSynchronise => get("backbeat_synchronise");
+
+    public static LocalisableString BackbeatDisabled => get("backbeat_disabled");
+
+    public static LocalisableString BackbeatWaiting => get("backbeat_waiting");
+
+    public static LocalisableString BackbeatChecking => get("backbeat_checking");
+
+    public static LocalisableString BackbeatStoreMissing => get("backbeat_store_missing");
+
+    public static LocalisableString BackbeatStoreBusy => get("backbeat_store_busy");
+
+    public static LocalisableString BackbeatStoreError => get("backbeat_store_error");
+
+    public static LocalisableString BackbeatFinished(int imported, int skipped) => get("backbeat_finished", imported, skipped);
+
+    public static LocalisableString BackbeatRetry(LocalisableString summary) => get("backbeat_retry", summary);
+
+    public static LocalisableString BackbeatRetryPaused(LocalisableString summary) => get("backbeat_retry_paused", summary);
+
+    public static LocalisableString BackbeatCopyLimited(LocalisableString summary, int limit) => get("backbeat_copy_limited", summary, limit);
+
     public static LocalisableString CleanupOrphanedSets => get("cleanup_orphaned_sets");
 
     public static LocalisableString CleanupOrphanedSetsTooltip => get("cleanup_orphaned_sets_tooltip");

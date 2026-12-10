@@ -6,6 +6,10 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.IO.Stores;
 using osu.Framework.Platform;
+using osu.Game.Database;
+using osu.Game.Overlays;
+using osu.Game.Rulesets.BmsRuleset.Gameplay.Configuration;
+using osu.Game.Rulesets.BmsRuleset.IO.Backbeat;
 using osuTK;
 
 namespace osu.Game.Rulesets.BmsRuleset.UI.Icons;
@@ -18,6 +22,21 @@ public sealed partial class BmsRulesetIcon : CompositeDrawable
 
     private static readonly object font_store_lock = new();
     private static readonly HashSet<FontStore> registered_font_stores = [];
+
+    [Resolved(CanBeNull = true)]
+    private OsuGame? game { get; set; }
+
+    [Resolved(CanBeNull = true)]
+    private RealmAccess? realm { get; set; }
+
+    [Resolved(CanBeNull = true)]
+    private Storage? storage { get; set; }
+
+    [Resolved(CanBeNull = true)]
+    private INotificationOverlay? notifications { get; set; }
+
+    [Resolved(CanBeNull = true)]
+    private IRulesetConfigCache? configs { get; set; }
 
     public BmsRulesetIcon()
     {
@@ -58,6 +77,11 @@ public sealed partial class BmsRulesetIcon : CompositeDrawable
     [BackgroundDependencyLoader]
     private void load(FontStore store, GameHost host)
     {
+        // Lazer loads ruleset toolbar icons at startup, before it loads individual settings sections.
+        if (game != null && realm != null && storage != null
+            && configs?.GetConfigFor(new BmsRuleset()) is BmsRulesetConfigManager config)
+            BackbeatSynchronizer.GetOrCreate(game, host, realm, storage, config, notifications, null);
+
         lock (font_store_lock)
         {
             if (!registered_font_stores.Add(store))

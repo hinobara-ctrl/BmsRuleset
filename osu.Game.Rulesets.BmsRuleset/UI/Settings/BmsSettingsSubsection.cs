@@ -1,9 +1,11 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Graphics;
+using osu.Framework.Graphics.Containers;
 using osu.Framework.Localisation;
 using osu.Framework.Platform;
 using osu.Framework.Screens;
@@ -11,6 +13,7 @@ using osu.Framework.Testing;
 using osu.Game.Beatmaps;
 using osu.Game.Database;
 using osu.Game.Graphics;
+using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterface;
 using osu.Game.Graphics.UserInterfaceV2;
@@ -20,6 +23,7 @@ using osu.Game.Overlays.Settings;
 using osu.Game.Overlays.Settings.Sections.Maintenance;
 using osu.Game.Rulesets.BmsRuleset.Beatmaps;
 using osu.Game.Rulesets.BmsRuleset.Gameplay.Configuration;
+using osu.Game.Rulesets.BmsRuleset.IO.Backbeat;
 using osu.Game.Rulesets.BmsRuleset.IO.Import;
 using osu.Game.Rulesets.BmsRuleset.Localisation;
 using osu.Game.Rulesets.BmsRuleset.Media.Audio.Preview;
@@ -37,6 +41,9 @@ public partial class BmsSettingsSubsection(BmsRuleset ruleset) : RulesetSettings
 
     private BmsFileImporter? bmsImporter;
     private Bindable<BmsScoreGraphTargetMode>? scoreGraphTargetMode;
+    private Bindable<bool>? backbeatEnabled;
+    private Bindable<string>? backbeatDirectory;
+    private Bindable<LocalisableString>? backbeatStatus;
     private SettingsItemV2? customTargetPercentageItem;
 
     [Resolved(CanBeNull = true)]
@@ -53,6 +60,9 @@ public partial class BmsSettingsSubsection(BmsRuleset ruleset) : RulesetSettings
 
     [Resolved(CanBeNull = true)]
     private OsuGameBase? game { get; set; }
+
+    [Resolved(CanBeNull = true)]
+    private GameHost? host { get; set; }
 
     [Resolved(CanBeNull = true)]
     private IPerformFromScreenRunner? performer { get; set; }
@@ -75,6 +85,10 @@ public partial class BmsSettingsSubsection(BmsRuleset ruleset) : RulesetSettings
     {
         if (scoreGraphTargetMode != null)
             scoreGraphTargetMode.ValueChanged -= scoreGraphTargetModeChanged;
+
+        backbeatEnabled?.UnbindAll();
+        backbeatDirectory?.UnbindAll();
+        backbeatStatus?.UnbindAll();
 
         if (bmsImporter != null && game != null)
             game.UnregisterImportHandler(bmsImporter);
@@ -111,6 +125,8 @@ public partial class BmsSettingsSubsection(BmsRuleset ruleset) : RulesetSettings
 
         if (Config is not BmsRulesetConfigManager manager)
             return;
+
+        var backbeatSettings = createBackbeatSettings(manager);
 
         var bindable5K = manager.GetBindable<bool>(BmsRulesetSetting.ShowBms5K);
         var bindable7K = manager.GetBindable<bool>(BmsRulesetSetting.ShowBme7K);
@@ -285,6 +301,7 @@ public partial class BmsSettingsSubsection(BmsRuleset ruleset) : RulesetSettings
                         Action = () => { performer?.PerformFromScreen(menu => menu.Push(new BmsFileImportScreen(manager))); },
                         Padding = SettingsPanel.CONTENT_PADDING,
                     },
+                    backbeatSettings,
                     new RoundedButton
                     {
                         Text = BmsStrings.CleanupOrphanedSets,
@@ -306,6 +323,72 @@ public partial class BmsSettingsSubsection(BmsRuleset ruleset) : RulesetSettings
                 ],
             },
         ];
+    }
+
+    private Drawable createBackbeatSettings(BmsRulesetConfigManager manager)
+    {
+        var enabled = backbeatEnabled = manager.GetBindable<bool>(BmsRulesetSetting.BackbeatEnabled);
+        var directory = backbeatDirectory = manager.GetBindable<string>(BmsRulesetSetting.BackbeatDirectory);
+        var sync = game is OsuGame desktop && host != null && realm != null && storage != null
+            ? BackbeatSynchronizer.GetOrCreate(desktop, host, realm, storage, manager, notifications, beatmapManager)
+            : null;
+
+        var location = new OsuTextFlowContainer { RelativeSizeAxes = Axes.X, AutoSizeAxes = Axes.Y };
+        directory.BindValueChanged(e => location.Text = string.IsNullOrWhiteSpace(e.NewValue)
+            ? BmsStrings.BackbeatDirectoryUnset : BmsStrings.BackbeatDirectoryValue(e.NewValue), true);
+        var status = new OsuTextFlowContainer { RelativeSizeAxes = Axes.X, AutoSizeAxes = Axes.Y, Text = BmsStrings.BackbeatDisabled };
+        var synchronise = new RoundedButton
+        {
+            Text = BmsStrings.BackbeatSynchronise,
+            Action = () => sync?.RequestSync(),
+            RelativeSizeAxes = Axes.X,
+            Height = 36,
+        };
+        if (sync != null)
+        {
+            backbeatStatus = sync.Status.GetBoundCopy();
+            backbeatStatus.BindValueChanged(e => status.Text = e.NewValue, true);
+            synchronise.Enabled.BindTo(enabled);
+        }
+        else
+            synchronise.Enabled.Value = false;
+
+        return new FillFlowContainer
+        {
+            RelativeSizeAxes = Axes.X,
+            AutoSizeAxes = Axes.Y,
+            Direction = FillDirection.Vertical,
+            Spacing = new osuTK.Vector2(0, 5),
+            Padding = SettingsPanel.CONTENT_PADDING,
+            Children =
+            [
+                new OsuSpriteText { Text = BmsStrings.BackbeatIntegration, Font = OsuFont.GetFont(size: 18) },
+                new SettingsItemV2(new FormCheckBox { Caption = BmsStrings.BackbeatEnable, Current = enabled }),
+                location,
+                new RoundedButton
+                {
+                    Text = BmsStrings.BackbeatChooseDirectory,
+                    RelativeSizeAxes = Axes.X,
+                    Height = 36,
+                    Action = () => performer?.PerformFromScreen(screen => screen.Push(new BackbeatDirectoryScreen(directory))),
+                },
+                synchronise,
+                status,
+            ],
+        };
+    }
+
+    private sealed partial class BackbeatDirectoryScreen(Bindable<string> directory) : DirectorySelectScreen
+    {
+        public override LocalisableString HeaderText => BmsStrings.BackbeatChooseDirectory;
+        public override bool HideOverlaysOnEnter => true;
+        protected override DirectoryInfo? InitialPath => Directory.Exists(directory.Value) ? new DirectoryInfo(directory.Value) : null;
+
+        protected override void OnSelection(DirectoryInfo selected)
+        {
+            directory.Value = selected.FullName;
+            this.Exit();
+        }
     }
 
     private void scoreGraphTargetModeChanged(ValueChangedEvent<BmsScoreGraphTargetMode> change)

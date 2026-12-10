@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using osu.Game.Configuration;
 using osu.Game.Rulesets.Configuration;
 
@@ -19,6 +21,10 @@ public class BmsRulesetConfigManager(SettingsStore? settings, RulesetInfo rulese
         base.InitialiseDefaults();
 
         SetDefault(BmsRulesetSetting.LastImportPath, "C:\\");
+        SetDefault(BmsRulesetSetting.BackbeatEnabled, false);
+        SetDefault(BmsRulesetSetting.BackbeatDirectory, OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "backbeat")
+            : string.Empty);
         SetDefault(BmsRulesetSetting.ScrollSpeed, DEFAULT_SCROLL_SPEED, 1.0, MAX_SCROLL_SPEED, 0.1);
         SetDefault(BmsRulesetSetting.ReferenceBpmMode, BmsReferenceBpmMode.MainBpm);
         SetDefault(BmsRulesetSetting.ScoreGraphTargetMode, BmsScoreGraphTargetMode.NextRank);
@@ -74,4 +80,6 @@ public enum BmsRulesetSetting
     DefaultScratchPosition,
     ScoreGraphTargetMode,
     ScoreGraphCustomTargetPercentage,
+    BackbeatEnabled,
+    BackbeatDirectory,
 }

@@ -79,6 +79,22 @@
   <data name="unlock_frame_rate_limit" xml:space="preserve"><value>Unlock frame rate limit</value></data>
   <data name="unlock_frame_rate_limit_hint" xml:space="preserve"><value>Remove osu!'s 1000 Hz frame and input polling cap during BMS gameplay. Higher GC and GPU pressure may cause extra stutters; disable this option if that happens.</value></data>
   <data name="beatmap_management" xml:space="preserve"><value>Beatmap management</value></data>
+  <data name="backbeat_integration" xml:space="preserve"><value>Backbeat integration</value></data>
+  <data name="backbeat_enable" xml:space="preserve"><value>Enable Backbeat integration</value></data>
+  <data name="backbeat_choose_directory" xml:space="preserve"><value>Choose Backbeat store directory</value></data>
+  <data name="backbeat_directory_value" xml:space="preserve"><value>Backbeat store: {0}</value></data>
+  <data name="backbeat_directory_unset" xml:space="preserve"><value>No Backbeat store selected</value></data>
+  <data name="backbeat_synchronise" xml:space="preserve"><value>Synchronise now</value></data>
+  <data name="backbeat_disabled" xml:space="preserve"><value>Automatic Backbeat synchronisation is off.</value></data>
+  <data name="backbeat_waiting" xml:space="preserve"><value>Backbeat synchronisation will start at the main menu or song select.</value></data>
+  <data name="backbeat_checking" xml:space="preserve"><value>Checking Backbeat for completed charts…</value></data>
+  <data name="backbeat_store_missing" xml:space="preserve"><value>Choose the Backbeat store directory that contains backbeat.db.</value></data>
+  <data name="backbeat_store_busy" xml:space="preserve"><value>The Backbeat store is busy. Synchronisation will retry shortly.</value></data>
+  <data name="backbeat_store_error" xml:space="preserve"><value>Could not read the Backbeat store. Check the directory and the BMS log.</value></data>
+  <data name="backbeat_finished" xml:space="preserve"><value>Backbeat: {0:N0} charts imported, {1:N0} skipped.</value></data>
+  <data name="backbeat_retry" xml:space="preserve"><value>{0} Some charts will be retried. See the BMS log for details.</value></data>
+  <data name="backbeat_retry_paused" xml:space="preserve"><value>{0} Some charts are still pending. Check the BMS log, then select Synchronise now to retry.</value></data>
+  <data name="backbeat_copy_limited" xml:space="preserve"><value>{0} The Backbeat cache reached its {1:N0} MiB limit for copied assets.</value></data>
   <data name="show_bms_5k" xml:space="preserve"><value>Show BMS 5K</value></data>
   <data name="show_bme_7k" xml:space="preserve"><value>Show BME 7K</value></data>
   <data name="show_pms_9k" xml:space="preserve"><value>Show PMS 9K</value></data>

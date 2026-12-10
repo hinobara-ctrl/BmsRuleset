@@ -53,6 +53,28 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
     public Task Import(ImportTask[] tasks, ImportParameters parameters = default)
         => Import(tasks.Select(t => t.Path).ToArray());
 
+    internal Task<HashSet<string>> ImportBackbeat(IReadOnlyDictionary<string, string> charts, CancellationToken cancellationToken) => Task.Run(() =>
+    {
+        using var notification = new ProgressNotification();
+        var backbeat = new BackbeatImport(charts.ToDictionary(chart => chart.Value, chart => chart.Key, StringComparer.OrdinalIgnoreCase), []);
+        if (checkRulesetAvailable(notification))
+            runCancellableImportPipeline(notification, backbeat.Md5ByPath.Keys.ToArray(), cancellationToken, backbeat);
+        return backbeat.Rejected.ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }, cancellationToken);
+
+    internal (HashSet<string> Sha256, Dictionary<string, string> Md5Sources) GetImportedChartHashes() => realm.Run(r =>
+    {
+        var sha256 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var md5 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var beatmap in activeBmsBeatmaps(r))
+        {
+            sha256.Add(beatmap.Hash);
+            md5.TryAdd(beatmap.MD5Hash, beatmap.Metadata.Source);
+        }
+
+        return (sha256, md5);
+    });
+
     /// <summary>
     ///     Scans all BMS beatmap sets and marks those whose <c>Source</c> directory no longer exists
     ///     on disk as <see cref="BeatmapSetInfo.DeletePending" />.  These are "orphaned" sets — the
@@ -224,7 +246,7 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
         {
             var result = new Dictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var beatmap in r.All<BeatmapInfo>().Filter("Ruleset.ShortName == $0 && BeatmapSet.DeletePending == false", Constant.SHORT_NAME))
+            foreach (var beatmap in activeBmsBeatmaps(r))
             {
                 if (!string.IsNullOrWhiteSpace(beatmap.MD5Hash))
                     result.TryAdd(beatmap.MD5Hash, 0);
@@ -236,19 +258,26 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
         return new ConcurrentDictionary<string, byte>(hashes, StringComparer.OrdinalIgnoreCase);
     }
 
+    private static IQueryable<BeatmapInfo> activeBmsBeatmaps(Realm r) =>
+        r.All<BeatmapInfo>().Filter("Ruleset.ShortName == $0 && BeatmapSet.DeletePending == false", Constant.SHORT_NAME);
+
     private static ChartImport? readPreparedChart(
         string path,
         byte[]? content,
         string md5,
         Realm workerRealm,
         RealmFileStore fileStore,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool requirePlayable)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (content == null)
             return null;
 
         var summary = BmsChartParser.ParseImportSummary(content, path, _ => 1, cancellationToken);
+        if (requirePlayable && summary.TotalObjectCount == 0)
+            throw new InvalidDataException("The Backbeat chart contains no playable objects.");
+
         var starRating = computeStarRating(summary, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -330,15 +359,19 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
         return false;
     });
 
+    private void runImportPipeline(ProgressNotification notification, string[] paths) =>
+        runCancellableImportPipeline(notification, paths, default);
+
     /// <summary>
     /// Full import pipeline (runs on a thread-pool thread). Orchestrates discovery,
     /// producer launch, and consumer drain. All cancellation and error states are
     /// written back to <paramref name="notification"/>.
     /// </summary>
-    private void runImportPipeline(ProgressNotification notification, string[] paths)
+    private void runCancellableImportPipeline(ProgressNotification notification, string[] paths, CancellationToken cancellationToken,
+                                              BackbeatImport? backbeat = null)
     {
         using var bulkUpdate = BmsBulkBeatmapUpdate.Begin(realm);
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(notification.CancellationToken);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(notification.CancellationToken, cancellationToken);
         try
         {
             var fileStore = new RealmFileStore(realm, storage);
@@ -357,7 +390,7 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
 
             using var pool = new BlockingCollection<PreparedDirectory?>(preparation_concurrency * 2);
             var importedBeatmapMd5Hashes = createImportedBeatmapMd5Lookup();
-            var producer = launchProducer(groups, fileStore, pool, importedBeatmapMd5Hashes, cancellation.Token);
+            var producer = launchProducer(groups, fileStore, pool, importedBeatmapMd5Hashes, cancellation.Token, backbeat);
             (int imported, int processed, bool cancelled) result;
             try
             {
@@ -398,7 +431,8 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
         RealmFileStore fileStore,
         BlockingCollection<PreparedDirectory?> pool,
         ConcurrentDictionary<string, byte> importedBeatmapMd5Hashes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        BackbeatImport? backbeat)
     {
         return Task.Run(() =>
         {
@@ -423,7 +457,13 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
                             preparation_slots.Wait(cancellationToken);
                             try
                             {
-                                chart.directory.Charts[chart.index] = readPreparedChart(chart.path, chart.content, chart.md5, workerRealm, fileStore, cancellationToken);
+                                chart.directory.Charts[chart.index] = readPreparedChart(chart.path, chart.content, chart.md5, workerRealm, fileStore,
+                                    cancellationToken, requirePlayable: backbeat != null);
+                            }
+                            catch (Exception ex) when (backbeat != null && ex is InvalidDataException or FormatException or OverflowException)
+                            {
+                                backbeat.Rejected.Add(chart.path);
+                                BmsLogger.Log($"Backbeat skipped chart {Path.GetFileName(chart.path)}: {ex.Message}");
                             }
                             finally
                             {
@@ -465,10 +505,21 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var path = group.ChartPaths[index];
-                        var content = File.ReadAllBytes(path);
+                        byte[]? content = null;
+                        try
+                        {
+                            content = File.ReadAllBytes(path);
+                        }
+                        catch (Exception ex) when (backbeat != null && ex is IOException or UnauthorizedAccessException)
+                        {
+                            BmsLogger.Log($"Backbeat could not read chart {Path.GetFileName(path)}: {ex.Message}");
+                        }
                         cancellationToken.ThrowIfCancellationRequested();
-                        var md5 = Convert.ToHexString(MD5.HashData(content)).ToLowerInvariant();
-                        yield return (directory, index, path, importedBeatmapMd5Hashes.TryAdd(md5, 0) ? content : null, md5);
+                        var md5 = content == null ? string.Empty : Convert.ToHexStringLower(MD5.HashData(content));
+                        if (backbeat != null && md5 != backbeat.Md5ByPath[path])
+                            content = null;
+
+                        yield return (directory, index, path, content != null && importedBeatmapMd5Hashes.TryAdd(md5, 0) ? content : null, md5);
                     }
                 }
             }
@@ -496,7 +547,7 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
                 realm.Run(r =>
                 {
                     var rulesetInfo = r.Find<RulesetInfo>(Constant.SHORT_NAME)!;
-                    notification.CancellationToken.ThrowIfCancellationRequested();
+                    cancellationToken.ThrowIfCancellationRequested();
 
                     // Directories containing only known hashes still count towards progress.
                     if (prepared == null)
@@ -506,7 +557,7 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
                         return;
                     }
 
-                    var ok = importPreparedDirectory(r, prepared, rulesetInfo);
+                    var ok = importPreparedDirectory(r, prepared, rulesetInfo, cancellationToken);
 
                     if (ok)
                         imported++;
@@ -546,23 +597,29 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
     private bool importPreparedDirectory(
         Realm r,
         PreparedDirectory prepared,
-        RulesetInfo rulesetInfo)
+        RulesetInfo rulesetInfo,
+        CancellationToken cancellationToken)
     {
         try
         {
-            var chartImports = prepared.Charts;
+            using var transaction = r.BeginWrite();
+            cancellationToken.ThrowIfCancellationRequested();
+            var registered = activeBmsBeatmaps(r);
+            // A manual import may publish a chart while Backbeat is preparing the same bytes, or vice versa.
+            var chartImports = prepared.Charts.Where(chart => !registered.Any(b => b.MD5Hash == chart.Md5Hash)).ToArray();
+            if (chartImports.Length == 0)
+                return false;
 
             // Collect all unique file hashes for batch RealmFile creation.
             var allHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var c in chartImports) allHashes.Add(c.FileHash);
-
-            using var transaction = r.BeginWrite();
 
             // Find-or-create RealmFile objects. Files already exist on disk (written by producers);
             // we only need the realm metadata to point at them.
             var realmFileByHash = new Dictionary<string, RealmFile>(StringComparer.OrdinalIgnoreCase);
             foreach (var hash in allHashes)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var existing = r.Find<RealmFile>(hash);
                 if (existing != null)
                     realmFileByHash[hash] = existing;
@@ -602,6 +659,7 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
             // Create beatmap infos.
             foreach (var chart in chartImports)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var metadata = chart.Metadata with { DifficultyName = resolveDifficultyName(chart, setTitle) };
 
                 var beatmapInfo = new BeatmapInfo
@@ -641,11 +699,12 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
 
             beatmapSetInfo.Hash = calculateSetHash(beatmapSetInfo);
             r.Add(beatmapSetInfo);
+            cancellationToken.ThrowIfCancellationRequested();
             transaction.Commit();
 
             return true;
         }
-        catch (Exception e)
+        catch (Exception e) when (e is not OperationCanceledException)
         {
             BmsLogger.Error(e, $"BMS import: failed to import {prepared.Directory}: {e.Message}");
             return false;
@@ -671,6 +730,8 @@ public partial class BmsFileImporter(RealmAccess realm, Storage storage, INotifi
     // ── Private records (data flowing through the pipeline) ──
 
     private sealed record ImportResult(bool RulesetAvailable, int TotalSets, int Imported, int Processed);
+
+    private sealed record BackbeatImport(Dictionary<string, string> Md5ByPath, ConcurrentBag<string> Rejected);
 
     private sealed record ImportGroup(string Directory, string[] ChartPaths);
 
